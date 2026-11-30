@@ -42,9 +42,10 @@ class SafeDataBlock(ModbusSequentialDataBlock):
         values = super().getValues(address, count)
         # Log jika client membaca register ADAM-5024 (Slot 0, 1, 2 -> Addr 1..24)
         if 1 <= address <= 24 and self.name in ("HR", "IR"):
-            signals.log_event.emit(
-                f"[READ 5024 {self.name}] Addr: {address} | Cnt: {count} | Val: {values}"
-            )
+            #signals.log_event.emit(
+            #    f"[READ 5024 {self.name}] Addr: {address} | Cnt: {count} | Val: {values}"
+            #)
+            pass
         elif address >= 9000 and self.name == "HR":
             ascii_out = adam_registers_to_ascii(values)
             signals.log_event.emit(
