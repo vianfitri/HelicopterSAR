@@ -18,12 +18,13 @@ pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=1024)
 
 
 class EngineSoundGenerator:
-    """Sintesis suara diesel 6-silinder berbasis sudut engkol 720° + efek intake tercekik + buzzer alarm."""
+    """Sintesis suara diesel 6-silinder berbasis sudut engkol 720° + efek fuel rack zero delivery + buzzer alarm."""
     def __init__(self, cylinder_phase_deg):
         self.running = True
         self.rpm = 0.0
         self.load_factor = 0.0
-        self.intake_clog = 0.0  # 0.0 (bersih) s/d 0.85 (tersumbat berat)
+        self.intake_clog = 0.0
+        self.fuel_rack_pos = 0.0  # 0.0 = Zero delivery (solenoid aktif), >0 = injeksi aktif
         self.state = "STOPPED"
         self.alarm_active = False
 
@@ -49,26 +50,26 @@ class EngineSoundGenerator:
             if self.state == "CRANKING":
                 crank_freq = self.rpm / 60.0
                 starter_whir = 0.25 * np.sin(2 * np.pi * (crank_freq * 14) * t)
-                # 6 silinder 4-tak menghasilkan 3 pulsa kompresi per 360° (3.0 * cycle_angles)
                 compression_pulse = 0.30 * (np.sin(3.0 * cycle_angles) ** 3)
                 signal += starter_whir + compression_pulse
             else:
                 load_boost = 1.0 + 0.45 * self.load_factor
                 sharpness = max(0.25, 1.0 - self.intake_clog * 0.85)
+                rack_gain = min(1.0, self.fuel_rack_pos / 15.0)
                 combustion_wave = np.zeros(num_samples, dtype=np.float64)
 
                 for i in range(self.num_cylinders):
                     local_angle = (cycle_angles + self.cyl_phase_rad[i]) % (4 * np.pi)
-                    pumping_thump = (0.05 + 0.06 * self.intake_clog) * np.cos(local_angle)
+                    pumping_thump = (0.06 + 0.06 * self.intake_clog) * np.cos(local_angle)
 
-                    if self.cyl_fuel_enabled[i]:
+                    if self.cyl_fuel_enabled[i] and rack_gain > 0.02:
                         fire_env = np.exp(-local_angle * 3.5) * (local_angle < 2.2)
                         pulse = fire_env * (
                             0.62 * np.sin(local_angle * 5.0)
                             + (0.34 * sharpness) * np.sin(local_angle * 10.0)
                             + 0.18 * np.random.normal(0, 0.35, num_samples)
                         )
-                        combustion_wave += load_boost * pulse + pumping_thump
+                        combustion_wave += (load_boost * rack_gain * pulse) + pumping_thump
                     else:
                         combustion_wave += pumping_thump
 
@@ -104,11 +105,11 @@ class EngineSoundGenerator:
 
 
 class EngineCanvasWidget(QWidget):
-    """Canvas kustom QPainter untuk menggambar Air Intake Manifold, Electric Starter, 6 Silinder, Clutch, dan Propeller."""
+    """Canvas kustom QPainter untuk menggambar Air Intake, Stop Solenoid & Fuel Rack, 6 Silinder, Clutch, dan Propeller."""
     def __init__(self, sim_ref, parent=None):
         super().__init__(parent)
         self.sim = sim_ref
-        self.setMinimumHeight(325)
+        self.setMinimumHeight(335)
         self.setMinimumWidth(980)
 
     def paintEvent(self, event):
@@ -118,7 +119,6 @@ class EngineCanvasWidget(QWidget):
         w = self.width()
         h = self.height()
 
-        # Latar belakang canvas gelap
         painter.fillRect(0, 0, w, h, QColor("#0f1419"))
         painter.setPen(QPen(QColor("#34495e"), 2))
         painter.drawRect(1, 1, w - 2, h - 2)
@@ -128,9 +128,8 @@ class EngineCanvasWidget(QWidget):
         painter.setFont(font_bold)
 
         scale_x = w / 1040.0
-        crank_cy = int(h * 0.74)
+        crank_cy = int(h * 0.75)
 
-        # Jarak antar-silinder disesuaikan agar 6 silinder terdistribusi proporsional
         start_x = 185 * scale_x
         spacing = 115 * scale_x
         crank_r = 25
@@ -147,15 +146,14 @@ class EngineCanvasWidget(QWidget):
         manifold_start_x = int(95 * scale_x)
         manifold_end_x = int(start_x + (self.sim.num_cylinders - 1) * spacing + cyl_w / 2)
 
-        # Kotak Air Filter / Turbo Intake di kiri atas
         filter_w = int(68 * scale_x)
         filter_x = manifold_start_x - filter_w
         if clog >= 60:
-            filter_col = QColor("#c0392b")  # Merah: Tersumbat parah
+            filter_col = QColor("#c0392b")
         elif clog >= 25:
-            filter_col = QColor("#d35400")  # Oranye: Kotor
+            filter_col = QColor("#d35400")
         else:
-            filter_col = QColor("#1f618d")  # Biru: Normal bersih
+            filter_col = QColor("#1f618d")
 
         painter.setBrush(QBrush(filter_col))
         painter.setPen(QPen(QColor("#ecf0f1"), 1))
@@ -164,20 +162,47 @@ class EngineCanvasWidget(QWidget):
         painter.setPen(QColor("#ffffff"))
         painter.drawText(filter_x, header_y - 4, filter_w, header_h + 8, Qt.AlignCenter, f"AIR IN\n-{int(clog)}%")
 
-        # Pipa Intake Manifold Horizontal
         air_col = QColor("#5dade2") if clog < 30 else (QColor("#e67e22") if clog < 60 else QColor("#922b21"))
         painter.setBrush(QBrush(air_col))
         painter.setPen(QPen(QColor("#7f8c8d"), 1))
         painter.drawRect(manifold_start_x, header_y, manifold_end_x - manifold_start_x, header_h)
 
-        # Visualisasi partikel debu/sumbatan di dalam filter jika tersumbat
         if clog > 5:
             painter.setBrush(QBrush(QColor("#111111")))
             painter.setPen(Qt.NoPen)
             block_w = int((filter_w - 6) * (clog / 100.0))
             painter.drawRect(filter_x + 3, header_y - 1, block_w, header_h + 2)
 
-        # 1. Electric Motor Starter (Kiri)
+        # 0B. Shutdown Solenoid Actuator (DC 24V Energize-to-Stop) & Fuel Rack Bar
+        sol_x = int(22 * scale_x)
+        sol_y = int(top_wall - 28)
+        sol_w = int(68 * scale_x)
+        sol_h = 38
+        sol_active = self.sim.stop_solenoid_energized
+        sol_col = QColor("#e74c3c") if sol_active else QColor("#2c3e50")
+
+        painter.setBrush(QBrush(sol_col))
+        painter.setPen(QPen(QColor("#ecf0f1"), 2))
+        painter.drawRect(sol_x, sol_y, sol_w, sol_h)
+        painter.setFont(font_small)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(sol_x, sol_y, sol_w, sol_h, Qt.AlignCenter, "STOP SOL\n24V ON" if sol_active else "STOP SOL\nIDLE")
+
+        # Plunger Solenoid & Batang Fuel Rack (Bergeser ke kanan saat solenoid energized)
+        plunger_ext = int(14 * scale_x) if sol_active else int(4 * scale_x)
+        rack_y = sol_y + sol_h // 2
+        painter.setPen(QPen(QColor("#f1c40f") if sol_active else QColor("#95a5a6"), 4))
+        painter.drawLine(QPointF(sol_x + sol_w, rack_y), QPointF(sol_x + sol_w + plunger_ext, rack_y))
+
+        # Tuas Pivot Fuel Rack
+        pivot_x = sol_x + sol_w + plunger_ext
+        painter.setBrush(QBrush(QColor("#e74c3c") if sol_active else QColor("#2ecc71")))
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(QPointF(pivot_x, rack_y), 5, 5)
+        painter.setPen(QColor("#ff7675") if sol_active else QColor("#2ecc71"))
+        painter.drawText(int(pivot_x + 8), int(rack_y - 8), 85, 16, Qt.AlignLeft, f"RACK:{int(self.sim.fuel_rack_pos)}%")
+
+        # 1. Electric Motor Starter (Kiri Bawah)
         st_x = int(22 * scale_x)
         st_w = int(68 * scale_x)
         starter_col = QColor("#f39c12") if self.sim.state == "CRANKING" else QColor("#34495e")
@@ -186,6 +211,7 @@ class EngineCanvasWidget(QWidget):
         painter.drawRect(st_x, crank_cy - 24, st_w, 48)
 
         painter.setFont(font_small)
+        painter.setPen(QColor("#ffffff"))
         painter.drawText(st_x, crank_cy - 24, st_w, 48, Qt.AlignCenter, "ELECTRIC\nSTARTER")
 
         pinion_w = int((15 if self.sim.state == "CRANKING" else 6) * scale_x)
@@ -207,9 +233,8 @@ class EngineCanvasWidget(QWidget):
             cx = start_x + i * spacing
             deg = (self.sim.crank_angle + self.sim.cylinder_phase_deg[i]) % 720.0
             rad = math.radians(deg)
-            fuel_ok = self.sim.cyl_fuel_enabled[i]
+            fuel_ok = self.sim.cyl_fuel_enabled[i] and (self.sim.fuel_rack_pos > 1.0)
 
-            # Pipa cabang intake dari manifold ke kepala silinder
             painter.setPen(QPen(air_col, 4))
             painter.drawLine(QPointF(cx - 10, header_y + header_h), QPointF(cx - 10, top_wall))
 
@@ -218,7 +243,10 @@ class EngineCanvasWidget(QWidget):
             piston_y = pin_y - math.sqrt(rod_len**2 - (pin_x - cx)**2)
 
             if 0 <= deg < 180:
-                stroke = "POWER" if fuel_ok else "NO FUEL"
+                if sol_active:
+                    stroke = "SOL STOP"
+                else:
+                    stroke = "POWER" if fuel_ok else "NO FUEL"
                 if self.sim.state == "RUNNING" and deg < 65 and fuel_ok:
                     c_col = QColor("#b71c1c") if clog > 45 else QColor("#ff5722")
                 else:
@@ -233,25 +261,21 @@ class EngineCanvasWidget(QWidget):
                 stroke = "COMP"
                 c_col = QColor("#5d4037") if self.sim.rpm > 20 else QColor("#1c2833")
 
-            # Ruang Bakar
             if piston_y > top_wall:
                 painter.setBrush(QBrush(c_col))
                 painter.setPen(Qt.NoPen)
                 painter.drawRect(int(cx - cyl_w / 2), int(top_wall), cyl_w, int(piston_y - top_wall))
 
-            # Dinding Liner Silinder
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor("#7f8c8d"), 2))
             painter.drawRect(int(cx - cyl_w / 2), int(top_wall), cyl_w, liner_h)
 
-            # Connecting Rod & Crank Web
             painter.setPen(QPen(QColor("#bdc3c7"), 4))
             painter.drawLine(QPointF(cx, piston_y + piston_h / 2), QPointF(pin_x, pin_y))
 
             painter.setPen(QPen(QColor("#95a5a6"), 5))
             painter.drawLine(QPointF(cx, crank_cy), QPointF(pin_x, pin_y))
 
-            # Main Journal & Crank Pin
             painter.setBrush(QBrush(QColor("#ecf0f1")))
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(QPointF(cx, crank_cy), 4, 4)
@@ -259,18 +283,16 @@ class EngineCanvasWidget(QWidget):
             painter.setBrush(QBrush(QColor("#e74c3c")))
             painter.drawEllipse(QPointF(pin_x, pin_y), 4, 4)
 
-            # Piston
             painter.setBrush(QBrush(QColor("#d0d3d4")))
             painter.setPen(QPen(QColor("#2c3e50"), 2))
             painter.drawRect(int(cx - cyl_w / 2 + 3), int(piston_y), cyl_w - 6, piston_h)
 
-            # Label Silinder, Langkah Kerja & EGT
             painter.setFont(font_bold)
             painter.setPen(QColor("#00e5ff") if fuel_ok else QColor("#e74c3c"))
             painter.drawText(int(cx - 35), int(top_wall - 36), 70, 16, Qt.AlignCenter, f"CYL #{i+1}")
 
             painter.setFont(font_small)
-            stroke_col = QColor("#ff7675") if "SMOKE" in stroke else (QColor("#ecf0f1") if fuel_ok else QColor("#e74c3c"))
+            stroke_col = QColor("#ff7675") if ("SMOKE" in stroke or "SOL" in stroke) else (QColor("#ecf0f1") if fuel_ok else QColor("#e74c3c"))
             painter.setPen(stroke_col)
             painter.drawText(int(cx - 38), int(top_wall - 20), 76, 16, Qt.AlignCenter, stroke)
 
@@ -300,7 +322,6 @@ class EngineCanvasWidget(QWidget):
         painter.setPen(QPen(QColor("#bdc3c7"), 6))
         painter.drawLine(QPointF(clutch_x + clutch_w + gap, crank_cy), QPointF(prop_x, crank_cy))
 
-        # 4-Blade Marine Propeller
         painter.setPen(QPen(QColor("#f39c12"), 8, Qt.SolidLine, Qt.RoundCap))
         for b in range(4):
             brad = math.radians(self.sim.prop_angle + b * 90)
@@ -320,7 +341,7 @@ class MarineEngineMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Marine Diesel Engine 6-Cylinder Simulator — PySide6 Edition")
-        self.resize(1140, 770)
+        self.resize(1160, 790)
         self.setStyleSheet("""
             QMainWindow, QWidget { background-color: #1b2631; color: #ecf0f1; font-family: Consolas; }
             QGroupBox {
@@ -351,12 +372,21 @@ class MarineEngineMainWindow(QMainWindow):
         for step, cyl_num in enumerate(self.firing_order):
             self.cylinder_phase_deg[cyl_num - 1] = (step * (720.0 / self.num_cylinders)) % 720.0
 
-        # State Mesin
+        # State Mesin & Aktuator
         self.cyl_fuel_enabled = [True] * self.num_cylinders
         self.cyl_egt = [32.0] * self.num_cylinders
         self.state = "STOPPED"
         self.stop_reason = "NONE"
         self.stall_guard_armed = False
+
+        # Shutdown Solenoid (Energize-to-Stop DC 24V -> Zero Delivery Fuel Rack)
+        self.stop_solenoid_cmd = False        # Perintah solenoid (manual atau auto normal shutdown)
+        self.stop_solenoid_energized = False  # Status aktual koil 24V
+        self.normal_shutdown_seq = False      # Flag siklus normal shutdown: tahan solenoid s/d RPM == 0
+        self.solenoid_energize_timer = 0.0    # Penghitung waktu aktif (batas maksimal 30 detik)
+        self.solenoid_max_duty_sec = 30.0     # Proteksi termal koil solenoid
+        self.solenoid_thermal_lockout = False
+        self.fuel_rack_pos = 0.0              # 0% = Zero Delivery, 100% = Full Fuel
 
         self.rpm = 0.0
         self.crank_angle = 0.0
@@ -366,8 +396,8 @@ class MarineEngineMainWindow(QMainWindow):
         self.clutch_engaged = False
 
         # Fault & Telemetry Parameters
-        self.intake_clog_pct = 0.0     # 0% = bersih, 85% = tersumbat parah
-        self.boost_pressure = 0.0      # Bar (Scavenge / Charge Air Pressure)
+        self.intake_clog_pct = 0.0
+        self.boost_pressure = 0.0
         self.oil_pressure = 0.0
         self.oil_fault_active = False
         self.coolant_temp = 32.0
@@ -395,13 +425,11 @@ class MarineEngineMainWindow(QMainWindow):
         main_layout.setContentsMargins(14, 10, 14, 10)
         main_layout.setSpacing(8)
 
-        # Header
         header_lbl = QLabel("MARINE MAIN PROPULSION ENGINE — 6-CYLINDER DIESEL (PySide6)")
         header_lbl.setAlignment(Qt.AlignCenter)
-        header_lbl.setStyleSheet("background-color: #111820; color: #00e5ff; font-size: 15px; font-weight: bold; padding: 8px; border-radius: 4px;")
+        header_lbl.setStyleSheet("background-color: #111820; color: #00e5ff; font-size: 14px; font-weight: bold; padding: 8px; border-radius: 4px;")
         main_layout.addWidget(header_lbl)
 
-        # Canvas Animasi Piston & Propeller
         self.canvas = EngineCanvasWidget(self)
         main_layout.addWidget(self.canvas)
 
@@ -413,7 +441,7 @@ class MarineEngineMainWindow(QMainWindow):
 
         for i in range(self.num_cylinders):
             btn = QPushButton(f"CYL #{i+1}: FUEL ON")
-            btn.setMinimumHeight(32)
+            btn.setMinimumHeight(30)
             btn.clicked.connect(lambda checked=False, idx=i: self.toggle_single_cylinder(idx))
             cyl_bar_layout.addWidget(btn)
             self.cyl_buttons.append(btn)
@@ -424,35 +452,43 @@ class MarineEngineMainWindow(QMainWindow):
         bottom_layout = QHBoxLayout()
         bottom_layout.setSpacing(10)
 
-        # Kolom 1: Engine Control & Preset Cut-Off
-        ctrl_group = QGroupBox(" ENGINE & CYLINDER MODE ")
+        # Kolom 1: Engine Control, Shutdown Solenoid & Preset Cut-Off
+        ctrl_group = QGroupBox(" ENGINE & SHUTDOWN SOLENOID ")
         ctrl_layout = QVBoxLayout(ctrl_group)
+        ctrl_layout.setSpacing(5)
 
-        self.btn_start = QPushButton("START ENGINE\n(Electric Starter - All 6 On)")
+        self.btn_start = QPushButton("START ENGINE (Electric Starter)")
         self.btn_start.setStyleSheet("background-color: #27ae60; font-size: 11px;")
-        self.btn_start.setMinimumHeight(42)
+        self.btn_start.setMinimumHeight(34)
         self.btn_start.clicked.connect(self.start_engine)
         ctrl_layout.addWidget(self.btn_start)
 
-        self.btn_shutdown = QPushButton("NORMAL SHUTDOWN\n(Main Fuel Cut-Off)")
-        self.btn_shutdown.setStyleSheet("background-color: #c0392b; font-size: 11px;")
-        self.btn_shutdown.setMinimumHeight(42)
+        # Tombol Shutdown Solenoid (Manual Override / Modbus Target)
+        self.btn_stop_solenoid = QPushButton("STOP SOLENOID (24V): OFF\n[Spring Return - Rack Open]")
+        self.btn_stop_solenoid.setStyleSheet("background-color: #34495e; font-size: 11px;")
+        self.btn_stop_solenoid.setMinimumHeight(42)
+        self.btn_stop_solenoid.clicked.connect(self.toggle_stop_solenoid)
+        ctrl_layout.addWidget(self.btn_stop_solenoid)
+
+        # Tombol Normal Shutdown (Auto-trigger Stop Solenoid hingga RPM == 0)
+        self.btn_shutdown = QPushButton("NORMAL SHUTDOWN\n(Auto Stop Solenoid -> 0 RPM)")
+        self.btn_shutdown.setStyleSheet("background-color: #922b21; font-size: 11px;")
+        self.btn_shutdown.setMinimumHeight(38)
         self.btn_shutdown.clicked.connect(self.shutdown_engine)
         ctrl_layout.addWidget(self.btn_shutdown)
 
-        self.btn_reset = QPushButton("RESET ALARM / TRIP")
+        self.btn_reset = QPushButton("RESET ALARM / TRIP / SOLENOID")
         self.btn_reset.setStyleSheet("background-color: #2980b9;")
-        self.btn_reset.setMinimumHeight(32)
+        self.btn_reset.setMinimumHeight(30)
         self.btn_reset.clicked.connect(self.reset_alarms)
         ctrl_layout.addWidget(self.btn_reset)
 
-        # Tombol Preset: ALL 6 ON | CUT 2 CYL | CUT 3 CYL
         preset_row = QHBoxLayout()
         self.btn_all_on = QPushButton("ALL 6 ON")
         self.btn_cut2 = QPushButton("CUT 2 CYL")
         self.btn_cut3 = QPushButton("CUT 3 CYL")
         for b in (self.btn_all_on, self.btn_cut2, self.btn_cut3):
-            b.setMinimumHeight(34)
+            b.setMinimumHeight(30)
             preset_row.addWidget(b)
 
         self.btn_all_on.clicked.connect(self.set_all_cylinders_on)
@@ -494,19 +530,20 @@ class MarineEngineMainWindow(QMainWindow):
         prop_layout.addLayout(sliders_hbox)
 
         self.btn_clutch = QPushButton("CLUTCH: DISENGAGED")
-        self.btn_clutch.setMinimumHeight(36)
+        self.btn_clutch.setMinimumHeight(34)
         self.btn_clutch.clicked.connect(self.toggle_clutch)
         prop_layout.addWidget(self.btn_clutch)
 
         bottom_layout.addWidget(prop_group, 2)
 
         # Kolom 3: Engine & Propulsion Telemetry
-        tele_group = QGroupBox(" ENGINE & PROPULSION TELEMETRY ")
+        tele_group = QGroupBox(" ENGINE & SOLENOID TELEMETRY ")
         tele_layout = QGridLayout(tele_group)
-        tele_layout.setVerticalSpacing(6)
+        tele_layout.setVerticalSpacing(5)
 
         self.lbl_status = QLabel("STOPPED")
         self.lbl_rpm = QLabel("0.0 RPM  (Idle: 600)")
+        self.lbl_solenoid_state = QLabel("DE-ENERGIZED (Rack Open)")
         self.lbl_active_cyl = QLabel("6 / 6 (NORMAL)")
         self.lbl_prop_load = QLabel("0.0 %  (0 kW)")
         self.lbl_boost = QLabel("0.00 Bar (CLEAN)")
@@ -517,6 +554,7 @@ class MarineEngineMainWindow(QMainWindow):
         rows = [
             ("ENGINE STATUS :", self.lbl_status),
             ("ENGINE RPM    :", self.lbl_rpm),
+            ("STOP SOLENOID :", self.lbl_solenoid_state),
             ("ACTIVE CYL    :", self.lbl_active_cyl),
             ("PROP LOAD     :", self.lbl_prop_load),
             ("CHARGE AIR    :", self.lbl_boost),
@@ -533,27 +571,26 @@ class MarineEngineMainWindow(QMainWindow):
 
         bottom_layout.addWidget(tele_group, 3)
 
-        # Kolom 4: Safety Alarm & Fault Injection (Oli + Air Intake)
+        # Kolom 4: Safety Alarm & Fault Injection
         alarm_group = QGroupBox(" SAFETY PROTECTION & FAULT TEST ")
         alarm_layout = QVBoxLayout(alarm_group)
         alarm_layout.setSpacing(6)
 
         self.ind_overspeed = QLabel("OVERSPEED (>1150 RPM)\nNORMAL")
         self.ind_overspeed.setAlignment(Qt.AlignCenter)
-        self.ind_overspeed.setMinimumHeight(38)
+        self.ind_overspeed.setMinimumHeight(36)
         alarm_layout.addWidget(self.ind_overspeed)
 
         self.ind_low_oil = QLabel("LOW LUBE OIL (<1.8 Bar)\nNORMAL")
         self.ind_low_oil.setAlignment(Qt.AlignCenter)
-        self.ind_low_oil.setMinimumHeight(38)
+        self.ind_low_oil.setMinimumHeight(36)
         alarm_layout.addWidget(self.ind_low_oil)
 
         self.ind_high_egt = QLabel("HIGH EXH TEMP (>560°C)\nNORMAL")
         self.ind_high_egt.setAlignment(Qt.AlignCenter)
-        self.ind_high_egt.setMinimumHeight(38)
+        self.ind_high_egt.setMinimumHeight(36)
         alarm_layout.addWidget(self.ind_high_egt)
 
-        # Kontrol Air Intake Restriction (Slider 0% - 85%)
         intake_box = QVBoxLayout()
         self.lbl_intake_clog = QLabel("AIR INTAKE CLOG: 0% (CLEAN)")
         self.lbl_intake_clog.setStyleSheet("color: #5dade2; font-weight: bold; font-size: 11px;")
@@ -575,7 +612,24 @@ class MarineEngineMainWindow(QMainWindow):
 
         self._refresh_button_styles()
 
-    # --- Handler Kontrol ---
+    # --- Handler Kontrol Manual & API Solenoid ---
+    def set_stop_solenoid(self, energized: bool, auto_sequence: bool = False):
+        """Mengatur status perintah Shutdown Solenoid (bisa dipanggil UI, auto-shutdown, maupun Modbus nanti)."""
+        if not auto_sequence:
+            # Jika dikontrol manual dari tombol solenoid / Modbus, batalkan flag auto-release
+            self.normal_shutdown_seq = False
+
+        if self.stop_solenoid_cmd != energized:
+            self.stop_solenoid_cmd = energized
+            if energized:
+                self.solenoid_energize_timer = 0.0
+            else:
+                self.solenoid_thermal_lockout = False
+            self._refresh_button_styles()
+
+    def toggle_stop_solenoid(self):
+        self.set_stop_solenoid(not self.stop_solenoid_cmd, auto_sequence=False)
+
     def _on_throttle_changed(self, val):
         self.throttle = float(val)
         self.lbl_thr_val.setText(f"THR: {val}%")
@@ -600,20 +654,29 @@ class MarineEngineMainWindow(QMainWindow):
         if self.state == "TRIPPED":
             return
         if self.state in ("STOPPED", "SHUTDOWN") and self.rpm < 200:
+            self.normal_shutdown_seq = False
             self.cyl_fuel_enabled = [True] * self.num_cylinders
             self.state = "CRANKING"
-            self.stop_reason = "STARTING (ELECTRIC STARTER)"
+            self.stop_reason = "STARTING (SOLENOID LOCKED!)" if self.stop_solenoid_energized else "STARTING (ELECTRIC STARTER)"
             self.stall_guard_armed = False
             self.crank_timer = 0.0
             self.low_oil_timer = 0.0
             self._refresh_button_styles()
 
     def shutdown_engine(self):
-        if self.state in ("CRANKING", "RUNNING"):
-            self.state = "SHUTDOWN"
-            self.stop_reason = "NORMAL SHUTDOWN"
+        """
+        Normal Shutdown:
+        1. Turunkan throttle ke 0% & lepas clutch
+        2. Aktifkan Stop Solenoid (24V) secara otomatis untuk memutus fuel rack ke 0%
+        3. Tahan Stop Solenoid sampai RPM benar-benar turun ke 0, lalu lepas solenoid kembali
+        """
+        if self.state in ("CRANKING", "RUNNING") or self.rpm > 0.0:
+            self.normal_shutdown_seq = True
             self.slider_throttle.setValue(0)
             self.clutch_engaged = False
+            self.set_stop_solenoid(True, auto_sequence=True)
+            self.state = "SHUTDOWN"
+            self.stop_reason = "NORMAL SHUTDOWN (SOLENOID ACTIVE)"
             self._refresh_button_styles()
 
     def reset_alarms(self):
@@ -621,11 +684,15 @@ class MarineEngineMainWindow(QMainWindow):
         self.alarm_low_oil = False
         self.alarm_high_egt = False
         self.low_oil_timer = 0.0
+        self.normal_shutdown_seq = False
+        self.solenoid_thermal_lockout = False
+        self.solenoid_energize_timer = 0.0
         if self.state == "TRIPPED":
             self.state = "STOPPED" if self.rpm < 5 else "SHUTDOWN"
             self.stop_reason = "ALARM RESET"
         else:
             self.stop_reason = "NONE"
+        self._refresh_button_styles()
 
     def toggle_clutch(self):
         if self.state == "RUNNING":
@@ -648,7 +715,6 @@ class MarineEngineMainWindow(QMainWindow):
 
     def cut_cylinders(self, num_cut):
         self.cyl_fuel_enabled = [True] * self.num_cylinders
-        # Cut 2 silinder (#2 & #5 sepasang) atau Cut 3 silinder (#2, #4, #6)
         cut_indices = [1, 4] if num_cut == 2 else [1, 3, 5]
         for idx in cut_indices:
             self.cyl_fuel_enabled[idx] = False
@@ -656,6 +722,7 @@ class MarineEngineMainWindow(QMainWindow):
 
     def _trigger_auto_shutdown(self, reason):
         if self.state != "TRIPPED":
+            self.normal_shutdown_seq = False
             self.state = "TRIPPED"
             self.stop_reason = reason
             self.slider_throttle.setValue(0)
@@ -670,6 +737,27 @@ class MarineEngineMainWindow(QMainWindow):
             else:
                 btn.setText(f"CYL #{i+1}: CUT OFF")
                 btn.setStyleSheet("background-color: #c0392b; color: white;")
+
+        # Update tombol Shutdown Solenoid
+        if self.solenoid_thermal_lockout:
+            self.btn_stop_solenoid.setText("STOP SOLENOID: COIL TIMEOUT\n[Auto-Released >30s Protection]")
+            self.btn_stop_solenoid.setStyleSheet("background-color: #d35400; color: white;")
+        elif self.stop_solenoid_energized:
+            rem = max(0.0, self.solenoid_max_duty_sec - self.solenoid_energize_timer)
+            mode_lbl = "AUTO SHUTDOWN" if self.normal_shutdown_seq else "MANUAL HOLD"
+            self.btn_stop_solenoid.setText(f"STOP SOLENOID (24V): {mode_lbl}\n[Fuel Rack 0% | Auto-Off: {rem:4.1f}s]")
+            self.btn_stop_solenoid.setStyleSheet("background-color: #e74c3c; color: white; border: 2px solid #f1c40f;")
+        else:
+            self.btn_stop_solenoid.setText("STOP SOLENOID (24V): OFF\n[Spring Return - Rack Open]")
+            self.btn_stop_solenoid.setStyleSheet("background-color: #34495e; color: white;")
+
+        # Highlight tombol Normal Shutdown selama siklus menunggu RPM == 0 berlangsung
+        if self.normal_shutdown_seq:
+            self.btn_shutdown.setText("NORMAL SHUTDOWN ACTIVE\n(Holding Solenoid -> 0 RPM...)")
+            self.btn_shutdown.setStyleSheet("background-color: #e67e22; color: white; border: 2px solid #f1c40f; font-size: 11px;")
+        else:
+            self.btn_shutdown.setText("NORMAL SHUTDOWN\n(Auto Stop Solenoid -> 0 RPM)")
+            self.btn_shutdown.setStyleSheet("background-color: #922b21; color: white; font-size: 11px;")
 
         off_count = self.cyl_fuel_enabled.count(False)
         self.btn_all_on.setStyleSheet(f"background-color: {'#27ae60' if off_count == 0 else '#34495e'};")
@@ -690,16 +778,55 @@ class MarineEngineMainWindow(QMainWindow):
             self.btn_oil_fault.setText("TEST: SIMULATE OIL LEAK")
             self.btn_oil_fault.setStyleSheet("background-color: #8e44ad;")
 
-    # --- Loop Fisika & Update UI ---
-    def _update_physics(self, dt):
-        active_cyls = sum(self.cyl_fuel_enabled)
-        active_ratio = active_cyls / float(self.num_cylinders)
-        clog_ratio = self.intake_clog_pct / 100.0  # 0.0 - 0.85
+    # --- Loop Fisika & Aktuator ---
+    def _update_solenoid_and_rack(self, dt):
+        """Simulasi koil Shutdown Solenoid 24V (Energize-to-Stop) dengan batas duty 30 detik."""
+        if self.stop_solenoid_cmd and not self.solenoid_thermal_lockout:
+            self.stop_solenoid_energized = True
+            self.solenoid_energize_timer += dt
+            if self.solenoid_energize_timer >= self.solenoid_max_duty_sec:
+                self.stop_solenoid_energized = False
+                self.stop_solenoid_cmd = False
+                self.normal_shutdown_seq = False
+                self.solenoid_thermal_lockout = True
+                self.stop_reason = "SOLENOID COIL TIMEOUT (30s)"
+            self._refresh_button_styles()
+        else:
+            self.stop_solenoid_energized = False
+            if not self.stop_solenoid_cmd:
+                self.solenoid_energize_timer = 0.0
 
-        # Jika kurang dari 2 silinder aktif saat running -> Stall
+        # Posisi Fuel Rack Pompa Injeksi (0% = Zero Delivery, 100% = Full Rack)
+        if self.stop_solenoid_energized or self.state in ("STOPPED", "SHUTDOWN", "TRIPPED"):
+            target_rack = 0.0
+        elif self.state == "CRANKING":
+            target_rack = 45.0
+        else:
+            target_rack = min(100.0, 22.0 + 0.65 * self.throttle + 0.25 * self.engine_load_pct)
+
+        self.fuel_rack_pos += (target_rack - self.fuel_rack_pos) * 18.0 * dt
+        if self.fuel_rack_pos < 0.5:
+            self.fuel_rack_pos = 0.0
+
+    def _update_physics(self, dt):
+        self._update_solenoid_and_rack(dt)
+
+        # Efek langsung Shutdown Solenoid: mendorong fuel rack ke 0% -> memutus pembakaran seketika
+        if self.stop_solenoid_energized and self.state == "RUNNING":
+            self.state = "SHUTDOWN"
+            if not self.normal_shutdown_seq:
+                self.stop_reason = "SHUTDOWN SOLENOID ACTIVATED"
+            self.clutch_engaged = False
+            self._refresh_button_styles()
+
+        active_cyls = sum(self.cyl_fuel_enabled) if self.fuel_rack_pos > 1.0 else 0
+        active_ratio = active_cyls / float(self.num_cylinders)
+        clog_ratio = self.intake_clog_pct / 100.0
+
+        # Jika kurang dari 2 silinder menyala saat running -> Stall
         if self.state == "RUNNING" and active_cyls < 2:
             self.state = "SHUTDOWN"
-            self.stop_reason = "STALL (INSUFFICIENT FUEL)"
+            self.stop_reason = "STALL (NO FUEL DELIVERY)"
             self.clutch_engaged = False
             self._refresh_button_styles()
 
@@ -729,10 +856,17 @@ class MarineEngineMainWindow(QMainWindow):
             self.crank_timer += dt
             crank_cap = self.crank_target_rpm * (1.0 - clog_ratio * 0.35)
             self.rpm += (crank_cap - self.rpm) * 3.5 * dt
-            if self.crank_timer >= 1.8 and self.rpm >= self.ignition_threshold_rpm and active_cyls >= 3:
+            if (
+                self.crank_timer >= 1.8
+                and self.rpm >= self.ignition_threshold_rpm
+                and active_cyls >= 3
+                and not self.stop_solenoid_energized
+            ):
                 self.state = "RUNNING"
                 self.stop_reason = "RUNNING NORMAL"
                 self.stall_guard_armed = False
+            elif self.stop_solenoid_energized:
+                self.stop_reason = "CRANKING BLOCKED (SOLENOID ON)"
 
         elif self.state == "RUNNING":
             air_starvation_factor = 1.0 - (clog_ratio ** 1.4) * 0.58
@@ -751,7 +885,6 @@ class MarineEngineMainWindow(QMainWindow):
                 target_rpm = max(280.0, unloaded_target)
                 inertia_factor = 2.4
 
-            # Getaran pincang dari silinder cut-off + mesin tersendat akibat kekurangan oksigen
             missing_cyls = self.num_cylinders - active_cyls
             choke_roughness = (clog_ratio ** 2) * 18.0 if clog_ratio > 0.4 else 0.0
             if missing_cyls > 0 or choke_roughness > 0:
@@ -772,11 +905,20 @@ class MarineEngineMainWindow(QMainWindow):
                 self._refresh_button_styles()
 
         elif self.state in ("SHUTDOWN", "TRIPPED"):
-            self.rpm -= (48.0 + self.rpm * 0.45) * dt
+            cut_drag = 62.0 if self.stop_solenoid_energized else 48.0
+            self.rpm -= (cut_drag + self.rpm * 0.48) * dt
             if self.rpm <= 1.0:
                 self.rpm = 0.0
                 if self.state == "SHUTDOWN":
                     self.state = "STOPPED"
+                    # Jika sedang dalam siklus Normal Shutdown, lepas Stop Solenoid otomatis saat RPM mencapai 0
+                    if self.normal_shutdown_seq:
+                        self.normal_shutdown_seq = False
+                        self.stop_solenoid_cmd = False
+                        self.stop_solenoid_energized = False
+                        self.solenoid_energize_timer = 0.0
+                        self.stop_reason = "NORMAL SHUTDOWN COMPLETE"
+                        self._refresh_button_styles()
 
         # Update sudut engkol & baling-baling
         deg_per_sec = (self.rpm / 60.0) * 360.0
@@ -787,7 +929,7 @@ class MarineEngineMainWindow(QMainWindow):
         # Update EGT per silinder
         max_egt_current = 0.0
         for i in range(self.num_cylinders):
-            if self.state == "RUNNING" and self.cyl_fuel_enabled[i]:
+            if self.state == "RUNNING" and self.cyl_fuel_enabled[i] and self.fuel_rack_pos > 1.0:
                 overload_comp = 1.0 + (self.num_cylinders - active_cyls) * 0.07
                 base_egt = 260.0 + (self.rpm / self.max_rpm) * 140.0 + self.engine_load_pct * 1.4
                 fuel_demand = 0.35 + 0.65 * (self.throttle / 100.0) + 0.4 * (self.engine_load_pct / 100.0)
@@ -836,6 +978,7 @@ class MarineEngineMainWindow(QMainWindow):
         self.sound_gen.state = self.state
         self.sound_gen.load_factor = self.engine_load_pct / 100.0
         self.sound_gen.intake_clog = clog_ratio
+        self.sound_gen.fuel_rack_pos = self.fuel_rack_pos
         self.sound_gen.alarm_active = (self.alarm_overspeed or self.alarm_low_oil or self.alarm_high_egt)
         self.sound_gen.cyl_fuel_enabled = list(self.cyl_fuel_enabled)
 
@@ -853,9 +996,25 @@ class MarineEngineMainWindow(QMainWindow):
         self.lbl_rpm.setText(f"{self.rpm:6.1f} RPM  (Idle: 600)")
         self.lbl_rpm.setStyleSheet("color: #f1c40f; font-weight: bold; font-size: 12px;")
 
-        active_cyls = sum(self.cyl_fuel_enabled)
-        cyl_col = "#2ecc71" if active_cyls == self.num_cylinders else "#f39c12"
-        mode_tag = "NORMAL" if active_cyls == self.num_cylinders else f"MISFIRE ({self.num_cylinders - active_cyls} CUT)"
+        # Status Shutdown Solenoid & Fuel Rack
+        if self.solenoid_thermal_lockout:
+            self.lbl_solenoid_state.setText("COIL TIMEOUT (Auto-Off)")
+            self.lbl_solenoid_state.setStyleSheet("color: #e67e22; font-weight: bold;")
+        elif self.stop_solenoid_energized:
+            self.lbl_solenoid_state.setText("ENERGIZED 24V (Rack 0%)")
+            self.lbl_solenoid_state.setStyleSheet("color: #ff2e2e; font-weight: bold;")
+        else:
+            self.lbl_solenoid_state.setText(f"IDLE (Rack {int(self.fuel_rack_pos)}%)")
+            self.lbl_solenoid_state.setStyleSheet("color: #2ecc71; font-weight: bold;")
+
+        active_cyls = sum(self.cyl_fuel_enabled) if self.fuel_rack_pos > 1.0 else 0
+        cyl_col = "#2ecc71" if active_cyls == self.num_cylinders else ("#ff2e2e" if self.stop_solenoid_energized else "#f39c12")
+        if self.stop_solenoid_energized:
+            mode_tag = "ZERO DELIVERY"
+        elif active_cyls == self.num_cylinders:
+            mode_tag = "NORMAL"
+        else:
+            mode_tag = f"MISFIRE ({self.num_cylinders - active_cyls} CUT)"
         self.lbl_active_cyl.setText(f"{active_cyls} / {self.num_cylinders}  ({mode_tag})")
         self.lbl_active_cyl.setStyleSheet(f"color: {cyl_col}; font-weight: bold;")
 
@@ -881,7 +1040,7 @@ class MarineEngineMainWindow(QMainWindow):
         self.lbl_temp.setText(f"{self.coolant_temp:4.1f} °C")
         self.lbl_temp.setStyleSheet("color: #e67e22; font-weight: bold;")
 
-        event_col = "#ff2e2e" if ("TRIP" in self.stop_reason or "STALL" in self.stop_reason) else "#bdc3c7"
+        event_col = "#ff2e2e" if ("TRIP" in self.stop_reason or "STALL" in self.stop_reason or "SOLENOID" in self.stop_reason) else "#bdc3c7"
         self.lbl_stop_cause.setText(self.stop_reason)
         self.lbl_stop_cause.setStyleSheet(f"color: {event_col}; font-weight: bold;")
 
