@@ -18,7 +18,7 @@ pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=1024)
 
 
 class EngineSoundGenerator:
-    """Sintesis suara diesel 7-silinder berbasis sudut engkol 720° + efek intake tercekik + buzzer alarm."""
+    """Sintesis suara diesel 6-silinder berbasis sudut engkol 720° + efek intake tercekik + buzzer alarm."""
     def __init__(self, cylinder_phase_deg):
         self.running = True
         self.rpm = 0.0
@@ -27,7 +27,8 @@ class EngineSoundGenerator:
         self.state = "STOPPED"
         self.alarm_active = False
 
-        self.cyl_fuel_enabled = [True] * 7
+        self.num_cylinders = len(cylinder_phase_deg)
+        self.cyl_fuel_enabled = [True] * self.num_cylinders
         self.cyl_phase_rad = [math.radians(deg) for deg in cylinder_phase_deg]
 
         self.crank_phase = 0.0
@@ -48,23 +49,23 @@ class EngineSoundGenerator:
             if self.state == "CRANKING":
                 crank_freq = self.rpm / 60.0
                 starter_whir = 0.25 * np.sin(2 * np.pi * (crank_freq * 14) * t)
-                compression_pulse = 0.30 * (np.sin(3.5 * cycle_angles) ** 3)
+                # 6 silinder 4-tak menghasilkan 3 pulsa kompresi per 360° (3.0 * cycle_angles)
+                compression_pulse = 0.30 * (np.sin(3.0 * cycle_angles) ** 3)
                 signal += starter_whir + compression_pulse
             else:
                 load_boost = 1.0 + 0.45 * self.load_factor
-                # Jika intake tersumbat, suara ledakan tajam berkurang (lebih teredam/muffled) & muncul desis hisapan vakum
                 sharpness = max(0.25, 1.0 - self.intake_clog * 0.85)
                 combustion_wave = np.zeros(num_samples, dtype=np.float64)
 
-                for i in range(7):
+                for i in range(self.num_cylinders):
                     local_angle = (cycle_angles + self.cyl_phase_rad[i]) % (4 * np.pi)
                     pumping_thump = (0.05 + 0.06 * self.intake_clog) * np.cos(local_angle)
 
                     if self.cyl_fuel_enabled[i]:
                         fire_env = np.exp(-local_angle * 3.5) * (local_angle < 2.2)
                         pulse = fire_env * (
-                            0.60 * np.sin(local_angle * 5.0)
-                            + (0.32 * sharpness) * np.sin(local_angle * 10.0)
+                            0.62 * np.sin(local_angle * 5.0)
+                            + (0.34 * sharpness) * np.sin(local_angle * 10.0)
                             + 0.18 * np.random.normal(0, 0.35, num_samples)
                         )
                         combustion_wave += load_boost * pulse + pumping_thump
@@ -103,7 +104,7 @@ class EngineSoundGenerator:
 
 
 class EngineCanvasWidget(QWidget):
-    """Canvas kustom QPainter untuk menggambar Air Intake Manifold, Electric Starter, 7 Silinder, Clutch, dan Propeller."""
+    """Canvas kustom QPainter untuk menggambar Air Intake Manifold, Electric Starter, 6 Silinder, Clutch, dan Propeller."""
     def __init__(self, sim_ref, parent=None):
         super().__init__(parent)
         self.sim = sim_ref
@@ -129,12 +130,13 @@ class EngineCanvasWidget(QWidget):
         scale_x = w / 1040.0
         crank_cy = int(h * 0.74)
 
-        start_x = 175 * scale_x
-        spacing = 98 * scale_x
+        # Jarak antar-silinder disesuaikan agar 6 silinder terdistribusi proporsional
+        start_x = 185 * scale_x
+        spacing = 115 * scale_x
         crank_r = 25
         rod_len = 66
         piston_h = 28
-        cyl_w = int(50 * scale_x)
+        cyl_w = int(54 * scale_x)
         top_wall = crank_cy - 135
         liner_h = 100
 
@@ -143,7 +145,7 @@ class EngineCanvasWidget(QWidget):
         header_y = int(top_wall - 68)
         header_h = 18
         manifold_start_x = int(95 * scale_x)
-        manifold_end_x = int(start_x + 6 * spacing + cyl_w / 2)
+        manifold_end_x = int(start_x + (self.sim.num_cylinders - 1) * spacing + cyl_w / 2)
 
         # Kotak Air Filter / Turbo Intake di kiri atas
         filter_w = int(68 * scale_x)
@@ -200,7 +202,7 @@ class EngineCanvasWidget(QWidget):
         painter.setPen(QColor("#95a5a6"))
         painter.drawText(fw_x - 18, crank_cy + 58, 52, 18, Qt.AlignCenter, "FLYWHEEL")
 
-        # 3. 7 Silinder In-Line
+        # 3. 6 Silinder In-Line
         for i in range(self.sim.num_cylinders):
             cx = start_x + i * spacing
             deg = (self.sim.crank_angle + self.sim.cylinder_phase_deg[i]) % 720.0
@@ -218,13 +220,11 @@ class EngineCanvasWidget(QWidget):
             if 0 <= deg < 180:
                 stroke = "POWER" if fuel_ok else "NO FUEL"
                 if self.sim.state == "RUNNING" and deg < 65 and fuel_ok:
-                    # Jika intake tersumbat, pembakaran tidak sempurna (merah gelap berasap)
                     c_col = QColor("#b71c1c") if clog > 45 else QColor("#ff5722")
                 else:
                     c_col = QColor("#212121") if (fuel_ok and clog > 45) else (QColor("#3e2723") if fuel_ok else QColor("#16202a"))
             elif 180 <= deg < 360:
                 stroke = "EXH SMOKE" if (fuel_ok and clog > 45 and self.sim.state == "RUNNING") else "EXHAUST"
-                # Asap hitam pekat saat intake tersumbat
                 c_col = QColor("#141414") if (fuel_ok and clog > 45 and self.sim.state == "RUNNING") else QColor("#3b3b3b")
             elif 360 <= deg < 540:
                 stroke = "INTAKE"
@@ -281,7 +281,7 @@ class EngineCanvasWidget(QWidget):
 
         # 4. Poros Engkol -> Clutch -> Propeller (Kanan)
         last_cx = start_x + (self.sim.num_cylinders - 1) * spacing
-        clutch_x = last_cx + 52 * scale_x
+        clutch_x = last_cx + 58 * scale_x
         clutch_w = 42 * scale_x
         prop_x = 975 * scale_x
 
@@ -319,7 +319,7 @@ class EngineCanvasWidget(QWidget):
 class MarineEngineMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Marine Diesel Engine 7-Cylinder Simulator — PySide6 Edition")
+        self.setWindowTitle("Marine Diesel Engine 6-Cylinder Simulator — PySide6 Edition")
         self.resize(1140, 770)
         self.setStyleSheet("""
             QMainWindow, QWidget { background-color: #1b2631; color: #ecf0f1; font-family: Consolas; }
@@ -335,8 +335,8 @@ class MarineEngineMainWindow(QMainWindow):
             QPushButton:hover { border: 2px solid #ffffff; }
         """)
 
-        # Parameter Fisika & Konfigurasi Mesin
-        self.num_cylinders = 7
+        # Parameter Fisika & Konfigurasi Mesin (6-Silinder In-Line)
+        self.num_cylinders = 6
         self.idle_rpm = 600.0
         self.max_rpm = 1220.0
         self.overspeed_trip_rpm = 1150.0
@@ -345,15 +345,15 @@ class MarineEngineMainWindow(QMainWindow):
         self.crank_target_rpm = 180.0
         self.ignition_threshold_rpm = 150.0
 
-        # Firing order 7-silinder 4-tak: 1-3-5-7-6-4-2
-        self.firing_order = [1, 3, 5, 7, 6, 4, 2]
-        self.cylinder_phase_deg = [0.0] * 7
+        # Firing order standar 6-silinder 4-tak: 1-5-3-6-2-4 (interval 120°)
+        self.firing_order = [1, 5, 3, 6, 2, 4]
+        self.cylinder_phase_deg = [0.0] * self.num_cylinders
         for step, cyl_num in enumerate(self.firing_order):
-            self.cylinder_phase_deg[cyl_num - 1] = (step * (720.0 / 7.0)) % 720.0
+            self.cylinder_phase_deg[cyl_num - 1] = (step * (720.0 / self.num_cylinders)) % 720.0
 
         # State Mesin
-        self.cyl_fuel_enabled = [True] * 7
-        self.cyl_egt = [32.0] * 7
+        self.cyl_fuel_enabled = [True] * self.num_cylinders
+        self.cyl_egt = [32.0] * self.num_cylinders
         self.state = "STOPPED"
         self.stop_reason = "NONE"
         self.stall_guard_armed = False
@@ -396,7 +396,7 @@ class MarineEngineMainWindow(QMainWindow):
         main_layout.setSpacing(8)
 
         # Header
-        header_lbl = QLabel("MARINE MAIN PROPULSION ENGINE — 7-CYLINDER DIESEL (PySide6)")
+        header_lbl = QLabel("MARINE MAIN PROPULSION ENGINE — 6-CYLINDER DIESEL (PySide6)")
         header_lbl.setAlignment(Qt.AlignCenter)
         header_lbl.setStyleSheet("background-color: #111820; color: #00e5ff; font-size: 15px; font-weight: bold; padding: 8px; border-radius: 4px;")
         main_layout.addWidget(header_lbl)
@@ -405,13 +405,13 @@ class MarineEngineMainWindow(QMainWindow):
         self.canvas = EngineCanvasWidget(self)
         main_layout.addWidget(self.canvas)
 
-        # Baris Tombol Injeksi Bahan Bakar Per Silinder (#1 - #7)
+        # Baris Tombol Injeksi Bahan Bakar Per Silinder (#1 - #6)
         cyl_bar_group = QGroupBox(" INDIVIDUAL CYLINDER FUEL INJECTION CONTROL (Click to Cut-Off / Restore) ")
         cyl_bar_layout = QHBoxLayout(cyl_bar_group)
         cyl_bar_layout.setContentsMargins(10, 12, 10, 8)
         self.cyl_buttons = []
 
-        for i in range(7):
+        for i in range(self.num_cylinders):
             btn = QPushButton(f"CYL #{i+1}: FUEL ON")
             btn.setMinimumHeight(32)
             btn.clicked.connect(lambda checked=False, idx=i: self.toggle_single_cylinder(idx))
@@ -428,7 +428,7 @@ class MarineEngineMainWindow(QMainWindow):
         ctrl_group = QGroupBox(" ENGINE & CYLINDER MODE ")
         ctrl_layout = QVBoxLayout(ctrl_group)
 
-        self.btn_start = QPushButton("START ENGINE\n(Electric Starter - All 7 On)")
+        self.btn_start = QPushButton("START ENGINE\n(Electric Starter - All 6 On)")
         self.btn_start.setStyleSheet("background-color: #27ae60; font-size: 11px;")
         self.btn_start.setMinimumHeight(42)
         self.btn_start.clicked.connect(self.start_engine)
@@ -446,18 +446,18 @@ class MarineEngineMainWindow(QMainWindow):
         self.btn_reset.clicked.connect(self.reset_alarms)
         ctrl_layout.addWidget(self.btn_reset)
 
-        # Tombol Preset: ALL 7 ON | CUT 3 CYL | CUT 4 CYL
+        # Tombol Preset: ALL 6 ON | CUT 2 CYL | CUT 3 CYL
         preset_row = QHBoxLayout()
-        self.btn_all_on = QPushButton("ALL 7 ON")
+        self.btn_all_on = QPushButton("ALL 6 ON")
+        self.btn_cut2 = QPushButton("CUT 2 CYL")
         self.btn_cut3 = QPushButton("CUT 3 CYL")
-        self.btn_cut4 = QPushButton("CUT 4 CYL")
-        for b in (self.btn_all_on, self.btn_cut3, self.btn_cut4):
+        for b in (self.btn_all_on, self.btn_cut2, self.btn_cut3):
             b.setMinimumHeight(34)
             preset_row.addWidget(b)
 
         self.btn_all_on.clicked.connect(self.set_all_cylinders_on)
+        self.btn_cut2.clicked.connect(lambda: self.cut_cylinders(2))
         self.btn_cut3.clicked.connect(lambda: self.cut_cylinders(3))
-        self.btn_cut4.clicked.connect(lambda: self.cut_cylinders(4))
         ctrl_layout.addLayout(preset_row)
 
         bottom_layout.addWidget(ctrl_group, 2)
@@ -507,7 +507,7 @@ class MarineEngineMainWindow(QMainWindow):
 
         self.lbl_status = QLabel("STOPPED")
         self.lbl_rpm = QLabel("0.0 RPM  (Idle: 600)")
-        self.lbl_active_cyl = QLabel("7 / 7 (NORMAL)")
+        self.lbl_active_cyl = QLabel("6 / 6 (NORMAL)")
         self.lbl_prop_load = QLabel("0.0 %  (0 kW)")
         self.lbl_boost = QLabel("0.00 Bar (CLEAN)")
         self.lbl_oil = QLabel("0.0 Bar")
@@ -600,7 +600,7 @@ class MarineEngineMainWindow(QMainWindow):
         if self.state == "TRIPPED":
             return
         if self.state in ("STOPPED", "SHUTDOWN") and self.rpm < 200:
-            self.cyl_fuel_enabled = [True] * 7
+            self.cyl_fuel_enabled = [True] * self.num_cylinders
             self.state = "CRANKING"
             self.stop_reason = "STARTING (ELECTRIC STARTER)"
             self.stall_guard_armed = False
@@ -643,12 +643,13 @@ class MarineEngineMainWindow(QMainWindow):
         self._refresh_button_styles()
 
     def set_all_cylinders_on(self):
-        self.cyl_fuel_enabled = [True] * 7
+        self.cyl_fuel_enabled = [True] * self.num_cylinders
         self._refresh_button_styles()
 
     def cut_cylinders(self, num_cut):
-        self.cyl_fuel_enabled = [True] * 7
-        cut_indices = [1, 3, 5] if num_cut == 3 else [1, 2, 4, 6]
+        self.cyl_fuel_enabled = [True] * self.num_cylinders
+        # Cut 2 silinder (#2 & #5 sepasang) atau Cut 3 silinder (#2, #4, #6)
+        cut_indices = [1, 4] if num_cut == 2 else [1, 3, 5]
         for idx in cut_indices:
             self.cyl_fuel_enabled[idx] = False
         self._refresh_button_styles()
@@ -672,8 +673,8 @@ class MarineEngineMainWindow(QMainWindow):
 
         off_count = self.cyl_fuel_enabled.count(False)
         self.btn_all_on.setStyleSheet(f"background-color: {'#27ae60' if off_count == 0 else '#34495e'};")
-        self.btn_cut3.setStyleSheet(f"background-color: {'#d35400' if off_count == 3 else '#34495e'};")
-        self.btn_cut4.setStyleSheet(f"background-color: {'#c0392b' if off_count == 4 else '#34495e'};")
+        self.btn_cut2.setStyleSheet(f"background-color: {'#d35400' if off_count == 2 else '#34495e'};")
+        self.btn_cut3.setStyleSheet(f"background-color: {'#c0392b' if off_count == 3 else '#34495e'};")
 
         if self.clutch_engaged:
             self.btn_clutch.setText("CLUTCH: ENGAGED (PROP ON)")
@@ -692,7 +693,7 @@ class MarineEngineMainWindow(QMainWindow):
     # --- Loop Fisika & Update UI ---
     def _update_physics(self, dt):
         active_cyls = sum(self.cyl_fuel_enabled)
-        active_ratio = active_cyls / 7.0
+        active_ratio = active_cyls / float(self.num_cylinders)
         clog_ratio = self.intake_clog_pct / 100.0  # 0.0 - 0.85
 
         # Jika kurang dari 2 silinder aktif saat running -> Stall
@@ -707,7 +708,7 @@ class MarineEngineMainWindow(QMainWindow):
             rpm_ratio = self.rpm / 1000.0
             pitch_factor = self.prop_pitch / 100.0
             self.engine_load_pct = min(100.0, (rpm_ratio ** 2) * 65.0 * pitch_factor)
-            self.prop_power_kw = (rpm_ratio ** 3) * 2500.0 * pitch_factor
+            self.prop_power_kw = (rpm_ratio ** 3) * 2150.0 * pitch_factor
         else:
             self.engine_load_pct = 5.0 if self.state == "RUNNING" else 0.0
             self.prop_power_kw = 0.0
@@ -715,7 +716,6 @@ class MarineEngineMainWindow(QMainWindow):
         # Tekanan Udara Bilas / Charge Air (Boost Pressure)
         if self.rpm > 50:
             clean_boost = ((self.rpm / self.max_rpm) ** 1.6) * (0.6 + 1.4 * (self.engine_load_pct / 100.0))
-            # Jika intake tersumbat, tekanan turun drastis bahkan menjadi vakum (-0.35 Bar) saat hisapan tinggi
             target_boost = clean_boost * (1.0 - clog_ratio * 1.35) - (clog_ratio * 0.35 * (self.rpm / self.max_rpm))
         else:
             target_boost = 0.0
@@ -727,7 +727,6 @@ class MarineEngineMainWindow(QMainWindow):
 
         elif self.state == "CRANKING":
             self.crank_timer += dt
-            # Jika intake tersumbat parah (>70%), cranking lebih berat dan sulit menyala
             crank_cap = self.crank_target_rpm * (1.0 - clog_ratio * 0.35)
             self.rpm += (crank_cap - self.rpm) * 3.5 * dt
             if self.crank_timer >= 1.8 and self.rpm >= self.ignition_threshold_rpm and active_cyls >= 3:
@@ -736,7 +735,6 @@ class MarineEngineMainWindow(QMainWindow):
                 self.stall_guard_armed = False
 
         elif self.state == "RUNNING":
-            # Efisiensi volumetrik turun karena kekurangan oksigen -> RPM maksimum ikut turun
             air_starvation_factor = 1.0 - (clog_ratio ** 1.4) * 0.58
             unloaded_target = (
                 (self.idle_rpm + (self.throttle / 100.0) * (self.max_rpm - self.idle_rpm))
@@ -745,7 +743,6 @@ class MarineEngineMainWindow(QMainWindow):
             )
 
             if self.clutch_engaged:
-                # Saat kekurangan udara, torsi drop tajam ketika diberi beban baling-baling
                 torque_loss_mult = 1.0 + (clog_ratio ** 1.5) * 2.2
                 prop_drag_drop = (self.engine_load_pct / 100.0) * (165.0 / max(0.35, active_ratio)) * torque_loss_mult
                 target_rpm = max(250.0, unloaded_target - prop_drag_drop)
@@ -755,11 +752,11 @@ class MarineEngineMainWindow(QMainWindow):
                 inertia_factor = 2.4
 
             # Getaran pincang dari silinder cut-off + mesin tersendat akibat kekurangan oksigen
-            missing_cyls = 7 - active_cyls
+            missing_cyls = self.num_cylinders - active_cyls
             choke_roughness = (clog_ratio ** 2) * 18.0 if clog_ratio > 0.4 else 0.0
             if missing_cyls > 0 or choke_roughness > 0:
                 lope_freq = (self.rpm / 60.0) * 0.5
-                roughness_amp = missing_cyls * 9.5 + choke_roughness
+                roughness_amp = missing_cyls * 11.0 + choke_roughness
                 oscillation = roughness_amp * math.sin(2 * math.pi * lope_freq * time.time())
                 target_rpm += oscillation
 
@@ -787,13 +784,12 @@ class MarineEngineMainWindow(QMainWindow):
         if self.clutch_engaged:
             self.prop_angle = (self.prop_angle + (deg_per_sec / 3.0) * dt) % 360.0
 
-        # Update EGT per silinder (Sumbatan udara memicu pembakaran kaya -> EGT melonjak tinggi)
+        # Update EGT per silinder
         max_egt_current = 0.0
-        for i in range(7):
+        for i in range(self.num_cylinders):
             if self.state == "RUNNING" and self.cyl_fuel_enabled[i]:
-                overload_comp = 1.0 + (7 - active_cyls) * 0.06
+                overload_comp = 1.0 + (self.num_cylinders - active_cyls) * 0.07
                 base_egt = 260.0 + (self.rpm / self.max_rpm) * 140.0 + self.engine_load_pct * 1.4
-                # Kenaikan EGT akibat kekurangan udara (semakin tinggi throttle/load, semakin parah)
                 fuel_demand = 0.35 + 0.65 * (self.throttle / 100.0) + 0.4 * (self.engine_load_pct / 100.0)
                 rich_mixture_heat = (clog_ratio ** 1.3) * 320.0 * fuel_demand
                 target_egt = base_egt * overload_comp + rich_mixture_heat
@@ -812,7 +808,6 @@ class MarineEngineMainWindow(QMainWindow):
         self.oil_pressure += (target_oil - self.oil_pressure) * 2.5 * dt
 
         if self.state == "RUNNING":
-            # Suhu pendingin ikut naik sedikit akibat panas EGT berlebih
             target_temp = 35.0 + (self.rpm / self.max_rpm) * 35.0 + (self.engine_load_pct / 100.0) * 22.0 + (clog_ratio * 14.0)
         else:
             target_temp = 32.0
@@ -859,15 +854,14 @@ class MarineEngineMainWindow(QMainWindow):
         self.lbl_rpm.setStyleSheet("color: #f1c40f; font-weight: bold; font-size: 12px;")
 
         active_cyls = sum(self.cyl_fuel_enabled)
-        cyl_col = "#2ecc71" if active_cyls == 7 else "#f39c12"
-        mode_tag = "NORMAL" if active_cyls == 7 else f"MISFIRE ({7 - active_cyls} CUT)"
-        self.lbl_active_cyl.setText(f"{active_cyls} / 7  ({mode_tag})")
+        cyl_col = "#2ecc71" if active_cyls == self.num_cylinders else "#f39c12"
+        mode_tag = "NORMAL" if active_cyls == self.num_cylinders else f"MISFIRE ({self.num_cylinders - active_cyls} CUT)"
+        self.lbl_active_cyl.setText(f"{active_cyls} / {self.num_cylinders}  ({mode_tag})")
         self.lbl_active_cyl.setStyleSheet(f"color: {cyl_col}; font-weight: bold;")
 
         self.lbl_prop_load.setText(f"{self.engine_load_pct:5.1f} %  ({int(self.prop_power_kw)} kW)")
         self.lbl_prop_load.setStyleSheet("color: #1abc9c; font-weight: bold;")
 
-        # Tekanan Udara Bilas / Charge Air
         if self.boost_pressure < -0.05:
             boost_tag = "VACUUM / CLOGGED"
             boost_col = "#ff2e2e"
