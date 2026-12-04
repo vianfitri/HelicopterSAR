@@ -155,11 +155,6 @@ class ModbusServerThread(QThread):
         super().__init__()
         self.host = host
         self.port = port
-        self._active_clients = set()
-
-    def _on_client_trace(self, connect: bool):
-        # Callback sederhana untuk mencatat koneksi baru
-        pass
 
     def run(self):
         self.loop = asyncio.new_event_loop()
@@ -689,47 +684,34 @@ class MarineEngineMainWindow(QMainWindow):
         bottom_layout = QHBoxLayout()
         bottom_layout.setSpacing(10)
 
-        # Kolom 1: Engine Control, Shutdown Solenoid & Preset Cut-Off
+        # Kolom 1: Engine Control & Shutdown Solenoid
         ctrl_group = QGroupBox(" ENGINE & SHUTDOWN SOLENOID ")
         ctrl_layout = QVBoxLayout(ctrl_group)
-        ctrl_layout.setSpacing(5)
+        ctrl_layout.setSpacing(6)
 
         self.btn_start = QPushButton("START ENGINE (Electric Starter)")
         self.btn_start.setStyleSheet("background-color: #27ae60; font-size: 11px;")
-        self.btn_start.setMinimumHeight(32)
+        self.btn_start.setMinimumHeight(34)
         self.btn_start.clicked.connect(self.start_engine)
         ctrl_layout.addWidget(self.btn_start)
 
         self.btn_stop_solenoid = QPushButton("STOP SOLENOID (24V): OFF\n[Spring Return - Rack Open]")
         self.btn_stop_solenoid.setStyleSheet("background-color: #34495e; font-size: 11px;")
-        self.btn_stop_solenoid.setMinimumHeight(40)
+        self.btn_stop_solenoid.setMinimumHeight(42)
         self.btn_stop_solenoid.clicked.connect(self.toggle_stop_solenoid)
         ctrl_layout.addWidget(self.btn_stop_solenoid)
 
         self.btn_shutdown = QPushButton("NORMAL SHUTDOWN\n(Auto Stop Solenoid -> 0 RPM)")
         self.btn_shutdown.setStyleSheet("background-color: #922b21; font-size: 11px;")
-        self.btn_shutdown.setMinimumHeight(36)
+        self.btn_shutdown.setMinimumHeight(38)
         self.btn_shutdown.clicked.connect(self.shutdown_engine)
         ctrl_layout.addWidget(self.btn_shutdown)
 
         self.btn_reset = QPushButton("RESET ALARM / TRIP / SOLENOID")
         self.btn_reset.setStyleSheet("background-color: #2980b9;")
-        self.btn_reset.setMinimumHeight(28)
+        self.btn_reset.setMinimumHeight(32)
         self.btn_reset.clicked.connect(self.reset_alarms)
         ctrl_layout.addWidget(self.btn_reset)
-
-        preset_row = QHBoxLayout()
-        self.btn_all_on = QPushButton("ALL 6 ON")
-        self.btn_cut2 = QPushButton("CUT 2 CYL")
-        self.btn_cut3 = QPushButton("CUT 3 CYL")
-        for b in (self.btn_all_on, self.btn_cut2, self.btn_cut3):
-            b.setMinimumHeight(28)
-            preset_row.addWidget(b)
-
-        self.btn_all_on.clicked.connect(self.set_all_cylinders_on)
-        self.btn_cut2.clicked.connect(lambda: self.cut_cylinders(2))
-        self.btn_cut3.clicked.connect(lambda: self.cut_cylinders(3))
-        ctrl_layout.addLayout(preset_row)
 
         bottom_layout.addWidget(ctrl_group, 2)
 
@@ -883,7 +865,6 @@ class MarineEngineMainWindow(QMainWindow):
         clamped = max(0, min(raw_val, 4096))
 
         if slot == 0 and chan == 0:
-            # 0 -> 100% terbuka, 4096 (atau 4095) -> 0% tertutup
             if clamped >= 4095:
                 self.fuel_supply_valve_pct = 0.0
             else:
@@ -891,7 +872,6 @@ class MarineEngineMainWindow(QMainWindow):
 
         elif (slot == 0 and chan in (1, 2, 3)) or (slot == 1 and chan in (0, 1, 2)):
             cyl_idx = (chan - 1) if slot == 0 else (3 + chan)
-            # 0 berarti terbuka penuh (True), >= 2048 (4095/4096) tertutup / fuel cut (False)
             self.cyl_fuel_enabled[cyl_idx] = (clamped < 2048)
             self._refresh_button_styles()
 
@@ -930,7 +910,6 @@ class MarineEngineMainWindow(QMainWindow):
             self.do_ind_low_oil = state
 
         elif chan == 7:
-            # TRUE -> aktifkan shutdown solenoid; FALSE -> lepas & reset solenoid
             if state:
                 self.set_stop_solenoid(True, auto_sequence=False)
             else:
@@ -1054,17 +1033,6 @@ class MarineEngineMainWindow(QMainWindow):
         self.cyl_fuel_enabled[idx] = not self.cyl_fuel_enabled[idx]
         self._refresh_button_styles()
 
-    def set_all_cylinders_on(self):
-        self.cyl_fuel_enabled = [True] * self.num_cylinders
-        self._refresh_button_styles()
-
-    def cut_cylinders(self, num_cut):
-        self.cyl_fuel_enabled = [True] * self.num_cylinders
-        cut_indices = [1, 4] if num_cut == 2 else [1, 3, 5]
-        for idx in cut_indices:
-            self.cyl_fuel_enabled[idx] = False
-        self._refresh_button_styles()
-
     def _trigger_auto_shutdown(self, reason):
         if self.state != "TRIPPED":
             self.normal_shutdown_seq = False
@@ -1101,11 +1069,6 @@ class MarineEngineMainWindow(QMainWindow):
         else:
             self.btn_shutdown.setText("NORMAL SHUTDOWN\n(Auto Stop Solenoid -> 0 RPM)")
             self.btn_shutdown.setStyleSheet("background-color: #922b21; color: white; font-size: 11px;")
-
-        off_count = self.cyl_fuel_enabled.count(False)
-        self.btn_all_on.setStyleSheet(f"background-color: {'#27ae60' if off_count == 0 else '#34495e'};")
-        self.btn_cut2.setStyleSheet(f"background-color: {'#d35400' if off_count == 2 else '#34495e'};")
-        self.btn_cut3.setStyleSheet(f"background-color: {'#c0392b' if off_count == 3 else '#34495e'};")
 
         if self.clutch_engaged:
             self.btn_clutch.setText("CLUTCH: ENGAGED (PROP ON)")
