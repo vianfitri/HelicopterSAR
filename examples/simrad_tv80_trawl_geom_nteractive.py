@@ -5,33 +5,46 @@ from PySide6.QtGui import (
     QPainter, QColor, QPen, QBrush, QFont, QLinearGradient, QPainterPath
 )
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSlider, QFrame
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QSlider, QDoubleSpinBox, QGroupBox, QGridLayout, QCheckBox
 )
 
 
 class TrawlGeometryWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(480, 680)
+        self.setMinimumSize(480, 660)
 
         # Data Telemetri Default
-        self.door_spread = 24.9       # S (m) - Lebar antar door
-        self.port_warp = 34.3         # Panjang warp kiri (m)
-        self.stbd_warp = 34.0         # Panjang warp kanan (m)
+        self.door_spread = 24.9       # S (m) - Jarak antar pintu trawl
+        self.port_sweep = 34.3        # Panjang warp/sweep kiri (m)
+        self.stbd_sweep = 34.0        # Panjang warp/sweep kanan (m)
         self.flow_speed = 1.5         # F1 (kn)
         self.vertical_opening = 14.8  # H (m)
         self.opening_trend = 1        # +1 naik, -1 turun
         self.clearance = 0.4          # G (m)
         self.phase = 0.0
 
-    def update_state(self, spread, port_warp, stbd_warp, flow, opening, clearance, phase):
-        self.door_spread = spread
-        self.port_warp = port_warp
-        self.stbd_warp = stbd_warp
-        self.flow_speed = flow
-        self.vertical_opening = opening
-        self.clearance = clearance
-        self.phase = phase
+        # Parameter Referensi Kalibrasi Visual
+        self.nominal_spread = 25.0    # Spread standar untuk skala 1.0x
+        self.nominal_sweep = 34.0     # Panjang warp standar
+
+    def update_state(self, spread=None, port_sweep=None, stbd_sweep=None,
+                     flow=None, opening=None, clearance=None, phase=None):
+        if spread is not None:
+            self.door_spread = spread
+        if port_sweep is not None:
+            self.port_sweep = port_sweep
+        if stbd_sweep is not None:
+            self.stbd_sweep = stbd_sweep
+        if flow is not None:
+            self.flow_speed = flow
+        if opening is not None:
+            self.vertical_opening = opening
+        if clearance is not None:
+            self.clearance = clearance
+        if phase is not None:
+            self.phase = phase
         self.update()
 
     def _draw_badge_box(self, painter: QPainter, badge_text: str, box_rect: QRectF,
@@ -89,6 +102,7 @@ class TrawlGeometryWidget(QWidget):
 
         right_cursor = box_rect.right() - 8
 
+        # Unit
         painter.setPen(QColor("#1c446e"))
         f_unit = QFont("Segoe UI", dec_font_size, QFont.Normal)
         painter.setFont(f_unit)
@@ -99,6 +113,7 @@ class TrawlGeometryWidget(QWidget):
         )
         right_cursor -= unit_w + 1
 
+        # Angka Desimal
         if dec_part:
             f_dec = QFont("Segoe UI", dec_font_size, QFont.Bold)
             painter.setFont(f_dec)
@@ -109,6 +124,7 @@ class TrawlGeometryWidget(QWidget):
             )
             right_cursor -= dec_w + 1
 
+        # Angka Utama
         f_int = QFont("Segoe UI", int_font_size, QFont.Normal)
         painter.setFont(f_int)
         int_w = painter.fontMetrics().horizontalAdvance(int_part)
@@ -118,6 +134,7 @@ class TrawlGeometryWidget(QWidget):
         )
         right_cursor -= int_w + 6
 
+        # Angka Nol Kecil di Depan
         if prefix_zero:
             f_pre = QFont("Segoe UI", pre_font_size, QFont.Normal)
             painter.setFont(f_pre)
@@ -139,119 +156,116 @@ class TrawlGeometryWidget(QWidget):
         sway = math.sin(self.phase * 0.8) * 2.5
 
         # =================================================================
-        # KALKULASI KINEMATIKA WARP & DOOR SPREAD
+        # PERHITUNGAN DINAMIS: DOOR SPREAD & PERBEDAAN PANJANG WARP
         # =================================================================
-        # Skala piksel per meter untuk lebar horizontal
-        px_per_m_x = min(w / 46.0, 9.5)
-        # Skala piksel per meter untuk pergeseran panjang warp
-        px_per_m_y = 4.2
+        # Rasio lebar pintu (dibatasi agar tetap proporsional di layar)
+        spread_ratio = max(0.35, min(1.55, self.door_spread / self.nominal_spread))
 
-        # 1) Pengaruh Door Spread terhadap bentangan pintu & bukaan sayap jaring
-        door_half_span = np.clip((self.door_spread * 0.5) * px_per_m_x, 45.0, w * 0.45)
+        # Selisih panjang warp (positif = kanan lebih panjang, negatif = kiri lebih panjang)
+        warp_diff = self.stbd_sweep - self.port_sweep
+        # Pergeseran vertikal (piksel per meter selisih warp)
+        px_per_meter = 5.5
+        port_y_offset = max(-35.0, min(55.0, -warp_diff * 0.5 * px_per_meter))
+        stbd_y_offset = max(-35.0, min(55.0, warp_diff * 0.5 * px_per_meter))
 
-        # Rasio spread terhadap kondisi nominal (24.9m)
-        spread_ratio = self.door_spread / 24.9
-        # Bukaan sayap jaring mengikuti lebar spread door (proporsional namun dibatasi)
-        wing_half_w = np.clip(door_half_span * 0.48, 28.0, w * 0.32)
+        # Efek panjang kabel rata-rata terhadap jarak pintu ke mulut jaring
+        avg_sweep = (self.port_sweep + self.stbd_sweep) * 0.5
+        sweep_len_offset = max(-20.0, min(35.0, (avg_sweep - self.nominal_sweep) * 1.4))
 
-        # 2) Pengaruh Perbedaan Panjang Warp (Port vs Starboard)
-        warp_diff = self.port_warp - self.stbd_warp  # positif = Port lebih panjang (mundur ke bawah)
-        # Pergeseran vertikal masing-masing door relatif terhadap rata-rata warp
-        avg_warp = (self.port_warp + self.stbd_warp) * 0.5
-        base_door_y = 62.0 + (avg_warp - 34.0) * 1.4
+        # Efek kemiringan (yaw/skew) jaring akibat ketidakseimbangan warp
+        skew_x = max(-32.0, min(32.0, warp_diff * 2.2))
 
-        port_y_offset = (warp_diff * 0.5) * px_per_m_y
-        stbd_y_offset = -(warp_diff * 0.5) * px_per_m_y
+        # Koordinat Trawl Doors
+        base_door_y = 65.0
+        max_door_half = w * 0.44
+        door_half_span = min(max_door_half, 145.0 * spread_ratio)
 
-        # Sudut kemiringan (skew angle) garis antar-door dalam radian
-        skew_angle = math.atan2(port_y_offset - stbd_y_offset, door_half_span * 2.0)
+        port_door = QPointF(cx - door_half_span, base_door_y + port_y_offset)
+        stbd_door = QPointF(cx + door_half_span, base_door_y + stbd_y_offset)
 
-        # Ketika satu warp lebih pendek, jaring sedikit tertarik ke sisi warp yang lebih pendek
-        lateral_pull = -warp_diff * 1.8
+        # Ujung Sayap Jaring (Wingtips) - ikut melebar & bergeser asimetris
+        base_wing_y = 248.0 + sweep_len_offset * 0.6
+        # Sayap jaring tidak melebar 1:1 dengan pintu (sekitar 65% dari rasio spread)
+        wing_spread_factor = 1.0 + (spread_ratio - 1.0) * 0.65
+        wing_half_w = min(door_half_span * 0.85, 82.0 * wing_spread_factor)
 
-        port_door = QPointF(cx - door_half_span + lateral_pull * 0.3, base_door_y + port_y_offset)
-        stbd_door = QPointF(cx + door_half_span + lateral_pull * 0.3, base_door_y + stbd_y_offset)
-        door_mid = QPointF((port_door.x() + stbd_door.x()) * 0.5, (port_door.y() + stbd_door.y()) * 0.5)
+        port_wing = QPointF(
+            cx - wing_half_w + skew_x * 0.6 + sway * 0.7,
+            base_wing_y + port_y_offset * 0.75
+        )
+        stbd_wing = QPointF(
+            cx + wing_half_w + skew_x * 0.6 + sway * 0.7,
+            base_wing_y + stbd_y_offset * 0.75
+        )
 
-        # Titik belokan Bridles / Sweeps mengikuti posisi masing-masing door + panjang warp-nya
-        port_sweep_len_px = 132.0 + (self.port_warp - 34.0) * 2.2
-        stbd_sweep_len_px = 132.0 + (self.stbd_warp - 34.0) * 2.2
-
+        # Titik belokan Bridles / Sweeps (interpolasi antara door dan wing)
         port_mid = QPointF(
-            port_door.x() + (door_half_span * 0.38) + lateral_pull * 0.4 + sway * 0.4,
-            port_door.y() + port_sweep_len_px
+            port_door.x() * 0.38 + port_wing.x() * 0.62,
+            port_door.y() * 0.32 + port_wing.y() * 0.68
         )
         stbd_mid = QPointF(
-            stbd_door.x() - (door_half_span * 0.38) + lateral_pull * 0.4 + sway * 0.4,
-            stbd_door.y() + stbd_sweep_len_px
+            stbd_door.x() * 0.38 + stbd_wing.x() * 0.62,
+            stbd_door.y() * 0.32 + stbd_wing.y() * 0.68
         )
 
-        # Ujung Sayap Jaring (Wingtips) ikut miring mengikuti perbedaan warp dan melebar mengikuti spread
-        wing_center_x = cx + lateral_pull * 0.75 + sway * 0.7
-        wing_center_y = max(port_mid.y(), stbd_mid.y()) + 46.0 - abs(warp_diff) * 0.5
-
-        # Tinggi sayap kiri & kanan berbeda sesuai sudut skew warp
-        wing_skew_dy = math.tan(skew_angle) * wing_half_w * 0.85
-        port_wing = QPointF(wing_center_x - wing_half_w, wing_center_y + wing_skew_dy)
-        stbd_wing = QPointF(wing_center_x + wing_half_w, wing_center_y - wing_skew_dy)
-
-        # Efek kontraksi memanjang: jika spread sangat lebar, panjang jaring sedikit memendek
-        length_scale = np.clip(1.08 - (spread_ratio - 1.0) * 0.22, 0.82, 1.22)
-
         # Batas Segmen Jaring (Hijau -> Biru -> Merah)
-        green_len = 126.0 * length_scale
-        green_end_y = wing_center_y + green_len
-        green_half_w = wing_half_w * 0.72
-        green_cx = wing_center_x + lateral_pull * 0.2 + sway * 0.15
-        green_skew_dy = wing_skew_dy * 0.55
+        # Jika spread sangat lebar, jaring sedikit memendek secara visual (efek tarikan)
+        stretch_y = 1.0 - (spread_ratio - 1.0) * 0.08
+        wing_center_y = (port_wing.y() + stbd_wing.y()) * 0.5
 
-        blue_len = 158.0 * length_scale
-        blue_end_y = green_end_y + blue_len
-        blue_half_w = max(14.0, wing_half_w * 0.30)
-        blue_cx = green_cx + lateral_pull * 0.25 + sway * 0.25
+        green_end_y = wing_center_y + 125.0 * stretch_y
+        green_half_w = wing_half_w * 0.70
 
-        cod_len = 118.0 * length_scale
-        cod_end_y = blue_end_y + cod_len
-        cod_tip_half_w = max(7.0, wing_half_w * 0.14)
-        cod_cx = blue_cx + lateral_pull * 0.2 + sway * 0.25
+        blue_end_y = green_end_y + 155.0 * stretch_y
+        blue_half_w = wing_half_w * 0.30
+
+        cod_end_y = min(h - 15.0, blue_end_y + 115.0 * stretch_y)
+        cod_tip_half_w = max(8.0, wing_half_w * 0.14)
+
+        # Pusat segmen belakang terseret mengikuti arah warp yang lebih panjang
+        mid_cx = cx + skew_x * 0.85 + sway * 0.85
+        cod_cx = cx + skew_x * 1.15 + sway * 1.1
 
         # =================================================================
         # 2. GAMBAR KABEL SWEEPS / BRIDLES & TRAWL DOORS
         # =================================================================
+        # Garis penghubung antar door (ikut miring sesuai selisih warp)
         painter.setPen(QPen(QColor("#3b73a8"), 2.0))
         painter.drawLine(port_door, stbd_door)
 
+        # Kabel Sweeps (2 segmen sudut)
         painter.setPen(QPen(QColor("#555a60"), 1.8))
         painter.drawLine(port_door, port_mid)
         painter.drawLine(port_mid, port_wing)
         painter.drawLine(stbd_door, stbd_mid)
         painter.drawLine(stbd_mid, stbd_wing)
 
-        # Titik Lingkaran Trawl Doors
+        # Titik Lingkaran Trawl Doors (Kiri & Kanan)
         painter.setPen(QPen(QColor("#1e4976"), 1.5))
         painter.setBrush(QBrush(QColor("#2c689c")))
         painter.drawEllipse(port_door, 5.5, 5.5)
         painter.drawEllipse(stbd_door, 5.5, 5.5)
 
-        # Kotak Panjang Kabel Kiri & Kanan
+        # Kotak Panjang Kabel Kiri & Kanan (Warnai oranye muda jika selisih > 1.5m)
+        is_imbalanced = abs(warp_diff) > 1.5
         for pt_top, pt_bot, val_txt in [
-            (port_door, port_mid, f"{self.port_warp:.1f}m"),
-            (stbd_door, stbd_mid, f"{self.stbd_warp:.1f}m"),
+            (port_door, port_mid, f"{self.port_sweep:.1f}m"),
+            (stbd_door, stbd_mid, f"{self.stbd_sweep:.1f}m"),
         ]:
             mx = (pt_top.x() + pt_bot.x()) * 0.5
-            my = (pt_top.y() + pt_bot.y()) * 0.5 + 4
+            my = (pt_top.y() + pt_bot.y()) * 0.5 + 8
             lbl_box = QRectF(mx - 32, my - 11, 64, 22)
-            painter.setPen(QPen(QColor("#759bc0"), 1.0))
-            painter.setBrush(QBrush(QColor("#eef1f4")))
+            painter.setPen(QPen(QColor("#d97724" if is_imbalanced else "#759bc0"), 1.2))
+            painter.setBrush(QBrush(QColor("#fff3e6" if is_imbalanced else "#eef1f4")))
             painter.drawRect(lbl_box)
-            painter.setPen(QColor("#1c446e"))
-            painter.setFont(QFont("Segoe UI", 10))
+            painter.setPen(QColor("#8a4100" if is_imbalanced else "#1c446e"))
+            painter.setFont(QFont("Segoe UI", 10, QFont.Bold if is_imbalanced else QFont.Normal))
             painter.drawText(lbl_box, Qt.AlignCenter, val_txt)
 
         # =================================================================
         # 3. GAMBAR BADAN JARING 3 SEGMEN (HIJAU - BIRU - MERAH)
         # =================================================================
-        # --- SEGMEN 3: COD-END MERAH ---
+        # --- SEGMEN 3 (PALING BAWAH): COD-END MERAH ---
         red_path = QPainterPath()
         red_path.moveTo(cod_cx - blue_half_w, blue_end_y)
         red_path.quadTo(cod_cx, blue_end_y + 7, cod_cx + blue_half_w, blue_end_y)
@@ -269,24 +283,22 @@ class TrawlGeometryWidget(QWidget):
         painter.setBrush(QBrush(grad_red))
         painter.drawPath(red_path)
 
+        # Garis rusuk tipis di Cod-End
         painter.setPen(QPen(QColor("#b56262"), 0.9))
-        for frac in (0.32, 0.64):
-            ry = blue_end_y + cod_len * frac
+        for frac in (0.32, 0.65):
+            ry = blue_end_y + (cod_end_y - blue_end_y) * frac
             hw = blue_half_w * (1 - frac) + cod_tip_half_w * frac
             painter.drawLine(QPointF(cod_cx - hw + 2, ry), QPointF(cod_cx + hw - 2, ry))
 
-        # --- SEGMEN 2: BELLY BIRU ---
-        g_left_bot = QPointF(green_cx - green_half_w, green_end_y + green_skew_dy)
-        g_right_bot = QPointF(green_cx + green_half_w, green_end_y - green_skew_dy)
-
+        # --- SEGMEN 2 (TENGAH): BELLY BIRU ---
         blue_path = QPainterPath()
-        blue_path.moveTo(g_left_bot)
-        blue_path.quadTo(green_cx, green_end_y + 10, g_right_bot)
+        blue_path.moveTo(mid_cx - green_half_w, green_end_y)
+        blue_path.quadTo(mid_cx, green_end_y + 10, mid_cx + green_half_w, green_end_y)
         blue_path.lineTo(cod_cx + blue_half_w, blue_end_y)
         blue_path.quadTo(cod_cx, blue_end_y + 7, cod_cx - blue_half_w, blue_end_y)
         blue_path.closeSubpath()
 
-        grad_blue = QLinearGradient(g_left_bot.x(), 0, g_right_bot.x(), 0)
+        grad_blue = QLinearGradient(mid_cx - green_half_w, 0, mid_cx + green_half_w, 0)
         grad_blue.setColorAt(0.0, QColor("#5d9bc7"))
         grad_blue.setColorAt(0.35, QColor("#86c2eb"))
         grad_blue.setColorAt(0.75, QColor("#6fb0de"))
@@ -295,22 +307,26 @@ class TrawlGeometryWidget(QWidget):
         painter.setBrush(QBrush(grad_blue))
         painter.drawPath(blue_path)
 
+        # Garis rusuk melintang di segmen Biru
         painter.setPen(QPen(QColor("#5696c4"), 1.0))
-        for frac in (0.28, 0.55, 0.80):
-            by = green_end_y + blue_len * frac
+        for frac in (0.27, 0.54, 0.80):
+            by = green_end_y + (blue_end_y - green_end_y) * frac
             hw = green_half_w * (1 - frac) + blue_half_w * frac
-            bcx = green_cx * (1 - frac) + cod_cx * frac
-            skew_r = green_skew_dy * (1 - frac)
-            painter.drawLine(QPointF(bcx - hw + 2, by + skew_r), QPointF(bcx + hw - 2, by - skew_r))
+            bcx = mid_cx * (1 - frac) + cod_cx * frac
+            painter.drawLine(QPointF(bcx - hw + 2, by), QPointF(bcx + hw - 2, by))
 
-        # --- SEGMEN 1: MULUT & SAYAP JARING HIJAU ---
+        # --- SEGMEN 1 (DEPAN): MULUT & SAYAP JARING HIJAU ---
+        wing_mid_x = (port_wing.x() + stbd_wing.x()) * 0.5
+        wing_mid_y = (port_wing.y() + stbd_wing.y()) * 0.5
+
         green_path = QPainterPath()
-        green_path.moveTo(port_wing)
-        green_path.quadTo(wing_center_x, wing_center_y + 42 * length_scale, stbd_wing)
-        green_path.quadTo(stbd_wing.x() + 5, (stbd_wing.y() + g_right_bot.y()) * 0.52,
-                          g_right_bot.x(), g_right_bot.y())
-        green_path.quadTo(green_cx, green_end_y + 10, g_left_bot.x(), g_left_bot.y())
-        green_path.quadTo(port_wing.x() - 5, (port_wing.y() + g_left_bot.y()) * 0.52,
+        green_path.moveTo(port_wing.x(), port_wing.y())
+        green_path.quadTo(wing_mid_x, wing_mid_y + 42 * stretch_y, stbd_wing.x(), stbd_wing.y())
+        green_path.quadTo(stbd_wing.x() + 6, (stbd_wing.y() + green_end_y) * 0.52,
+                          mid_cx + green_half_w, green_end_y)
+        green_path.quadTo(mid_cx, green_end_y + 10,
+                          mid_cx - green_half_w, green_end_y)
+        green_path.quadTo(port_wing.x() - 6, (port_wing.y() + green_end_y) * 0.52,
                           port_wing.x(), port_wing.y())
         green_path.closeSubpath()
 
@@ -327,7 +343,7 @@ class TrawlGeometryWidget(QWidget):
         # 4. HEADROPE (PELAMPUNG KUNING) & FOOTROPE (PEMBERAT HITAM)
         # =================================================================
         hr_path = QPainterPath()
-        hr_ctrl = QPointF(wing_center_x, wing_center_y + 46 * length_scale)
+        hr_ctrl = QPointF(wing_mid_x, wing_mid_y + 46 * stretch_y)
         hr_path.moveTo(port_wing)
         hr_path.quadTo(hr_ctrl, stbd_wing)
         painter.setPen(QPen(QColor("#528c56"), 1.6))
@@ -336,87 +352,74 @@ class TrawlGeometryWidget(QWidget):
 
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(QColor("#e8d425")))
-        num_floats = max(12, int(wing_half_w / 5.2))
-        for i in range(1, num_floats):
-            pt = hr_path.pointAtPercent(i / float(num_floats))
+        for i in range(1, 18):
+            t = i / 18.0
+            pt = hr_path.pointAtPercent(t)
             painter.drawEllipse(pt, 2.3, 2.3)
 
         fr_path = QPainterPath()
-        fr_start = QPointF(port_wing.x() + wing_half_w * 0.11, port_wing.y() + 14)
-        fr_end = QPointF(stbd_wing.x() - wing_half_w * 0.11, stbd_wing.y() + 14)
-        fr_ctrl = QPointF(wing_center_x + lateral_pull * 0.1, wing_center_y + 148 * length_scale)
+        fr_start = QPointF(port_wing.x() + 8 * spread_ratio, port_wing.y() + 14)
+        fr_end = QPointF(stbd_wing.x() - 8 * spread_ratio, stbd_wing.y() + 14)
+        fr_ctrl = QPointF(wing_mid_x + skew_x * 0.25, wing_mid_y + 145 * stretch_y)
         fr_path.moveTo(fr_start)
         fr_path.quadTo(fr_ctrl, fr_end)
         painter.setPen(QPen(QColor("#4c5752"), 2.0))
         painter.drawPath(fr_path)
 
         painter.setBrush(QBrush(QColor("#2c3330")))
-        num_bobbins = max(10, int(wing_half_w / 6.5))
-        for i in range(1, num_bobbins):
-            pt = fr_path.pointAtPercent(i / float(num_bobbins))
+        for i in range(1, 14):
+            t = i / 14.0
+            pt = fr_path.pointAtPercent(t)
             painter.drawRect(QRectF(pt.x() - 2.2, pt.y() - 2.2, 4.4, 4.4))
 
         # =================================================================
         # 5. KOTAK-KOTAK TELEMETRI & IKON KHAS SIMRAD TV80
         # =================================================================
-        # Kotak S (Door Spread) mengikuti titik tengah antar-door
-        s_box = QRectF(door_mid.x() - 120, door_mid.y() - 32, 240, 60)
+        s_box = QRectF(cx - 125, 16, 250, 58)
         self._draw_badge_box(
             painter, "S", s_box, f"{self.door_spread:.1f}", "m",
-            prefix_zero="0", badge_on_right=True
+            prefix_zero="0" if self.door_spread < 100 else "", badge_on_right=True
         )
 
-        # Panah putih + Lingkaran huruf C merah di bawah kotak S
-        arrow_y = s_box.bottom() + 4
+        # Panah putih + Lingkaran C merah
         arrow = QPainterPath()
-        arrow.moveTo(door_mid.x(), arrow_y)
-        arrow.lineTo(door_mid.x() + 11, arrow_y + 12)
-        arrow.lineTo(door_mid.x() + 4, arrow_y + 12)
-        arrow.lineTo(door_mid.x() + 4, arrow_y + 26)
-        arrow.lineTo(door_mid.x() - 4, arrow_y + 26)
-        arrow.lineTo(door_mid.x() - 4, arrow_y + 12)
-        arrow.lineTo(door_mid.x() - 11, arrow_y + 12)
+        arrow.moveTo(cx, 78)
+        arrow.lineTo(cx + 11, 90)
+        arrow.lineTo(cx + 4, 90)
+        arrow.lineTo(cx + 4, 102)
+        arrow.lineTo(cx - 4, 102)
+        arrow.lineTo(cx - 4, 90)
+        arrow.lineTo(cx - 11, 90)
         arrow.closeSubpath()
         painter.setPen(QPen(QColor("#4a79a8"), 1.2))
         painter.setBrush(QBrush(QColor("#ffffff")))
         painter.drawPath(arrow)
 
-        c_circle = QRectF(door_mid.x() - 16, arrow_y + 29, 32, 32)
+        c_circle = QRectF(cx - 15, 105, 30, 30)
         painter.setPen(QPen(QColor("#4a79a8"), 1.2))
         painter.setBrush(QBrush(QColor("#eef1f4")))
         painter.drawEllipse(c_circle)
         painter.setPen(QColor("#d92626"))
-        painter.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
         painter.drawText(c_circle, Qt.AlignCenter, "C")
 
-        # Indikator Peringatan Asimetri Warp jika selisih > 0.5 m
-        if abs(warp_diff) >= 0.5:
-            side_txt = "PORT LONGER" if warp_diff > 0 else "STBD LONGER"
-            warn_rect = QRectF(door_mid.x() - 78, c_circle.bottom() + 6, 156, 20)
-            painter.setPen(QPen(QColor("#c94a4a"), 1.0))
-            painter.setBrush(QBrush(QColor("#fbeaea")))
-            painter.drawRoundedRect(warn_rect, 3, 3)
-            painter.setPen(QColor("#b82525"))
-            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            painter.drawText(warn_rect, Qt.AlignCenter, f"ΔWARP: {abs(warp_diff):.1f}m ({side_txt})")
+        # Posisi kotak F1, H, G mengikuti pusat mulut jaring secara halus
+        hud_cx = cx + skew_x * 0.45
+        hud_top = wing_mid_y - 42
 
-        # Kotak F1, H, G mengikuti pergeseran posisi mulut jaring
-        ui_cx = wing_center_x
-        ui_top = wing_center_y - 42
-
-        f1_box = QRectF(ui_cx - 68, ui_top, 136, 32)
+        f1_box = QRectF(hud_cx - 68, hud_top, 136, 32)
         self._draw_badge_box(
             painter, "F1", f1_box, f"{self.flow_speed:.1f}", "kn",
             prefix_zero="0", badge_on_right=False
         )
 
-        h_box = QRectF(ui_cx - 68, ui_top + 36, 136, 32)
+        h_box = QRectF(hud_cx - 68, hud_top + 36, 136, 32)
         self._draw_badge_box(
             painter, "H", h_box, f"{self.vertical_opening:.1f}", "m",
             prefix_zero="1", badge_on_right=False, trend=self.opening_trend
         )
 
-        g_box = QRectF(ui_cx - 68, ui_top + 72, 136, 74)
+        g_box = QRectF(hud_cx - 68, hud_top + 72, 136, 74)
         g_badge = QRectF(g_box.left() - 27, g_box.top(), 24, 24)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(QColor("#3c74a8")))
@@ -463,85 +466,143 @@ class TrawlGeometryWidget(QWidget):
         )
 
 
-# =====================================================================
-# DEMO INTERAKTIF DENGAN KONTROL WARP & DOOR SPREAD
-# =====================================================================
-class TrawlInteractiveDemo(QWidget):
+class TrawlSimulatorWindow(QWidget):
+    """Jendela utama dengan panel kontrol Door Spread & Panjang Warp."""
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Simrad TV80 - Trawl Warp & Spread Kinematics")
-        self.setStyleSheet("background-color: #d6dae0; color: #1c446e;")
+        self.setWindowTitle("Simrad TV80 - Trawl Geometry & Warp Control")
+        self.setStyleSheet("background-color: #e7e7ea; color: #1c446e;")
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(8)
 
+        # Widget Visualisasi Jaring
         self.trawl_view = TrawlGeometryWidget()
-        layout.addWidget(self.trawl_view, stretch=1)
+        main_layout.addWidget(self.trawl_view, stretch=1)
 
-        # Panel Kontrol Simulasi Winch & Spread
-        ctrl_frame = QFrame()
-        ctrl_frame.setStyleSheet("""
-            QFrame {
-                background-color: #eef1f4;
-                border: 1px solid #759bc0;
-                border-radius: 4px;
+        # Panel Kontrol Pengaturan
+        ctrl_group = QGroupBox("Pengaturan Geometri Trawl")
+        ctrl_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                border: 1px solid #9ab4ce;
+                border-radius: 5px;
+                margin-top: 8px;
+                padding-top: 10px;
+                background-color: #f4f6f8;
             }
-            QLabel { border: none; font-weight: bold; font-size: 11px; }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 4px;
+            }
         """)
-        c_layout = QVBoxLayout(ctrl_frame)
-        c_layout.setContentsMargins(10, 8, 10, 8)
-        c_layout.setSpacing(6)
+        grid = QGridLayout(ctrl_group)
 
-        self.sl_spread, self.lbl_spread = self._make_slider(c_layout, "Door Spread (S):", 120, 400, 249, "m")
-        self.sl_port, self.lbl_port = self._make_slider(c_layout, "Port Warp Length:", 250, 480, 343, "m")
-        self.sl_stbd, self.lbl_stbd = self._make_slider(c_layout, "Stbd Warp Length:", 250, 480, 340, "m")
+        # 1. Kontrol Door Spread (S)
+        self.spread_slider, self.spread_spin = self._create_control_pair(10.0, 50.0, 24.9, " m")
+        grid.addWidget(QLabel("Door Spread (S):"), 0, 0)
+        grid.addWidget(self.spread_slider, 0, 1)
+        grid.addWidget(self.spread_spin, 0, 2)
 
-        layout.addWidget(ctrl_frame)
+        # 2. Kontrol Port Warp / Sweep (Kiri)
+        self.port_slider, self.port_spin = self._create_control_pair(20.0, 60.0, 34.3, " m")
+        grid.addWidget(QLabel("Port Warp (Kiri):"), 1, 0)
+        grid.addWidget(self.port_slider, 1, 1)
+        grid.addWidget(self.port_spin, 1, 2)
 
+        # 3. Kontrol Starboard Warp / Sweep (Kanan)
+        self.stbd_slider, self.stbd_spin = self._create_control_pair(20.0, 60.0, 34.0, " m")
+        grid.addWidget(QLabel("Stbd Warp (Kanan):"), 2, 0)
+        grid.addWidget(self.stbd_slider, 2, 1)
+        grid.addWidget(self.stbd_spin, 2, 2)
+
+        # Indikator Selisih Warp & Toggle Animasi Arus
+        bottom_bar = QHBoxLayout()
+        self.lbl_diff = QLabel("Selisih Warp: -0.3 m (Seimbang)")
+        self.lbl_diff.setStyleSheet("font-weight: bold; color: #2c5e3b;")
+        self.chk_anim = QCheckBox("Animasi Arus Air")
+        self.chk_anim.setChecked(True)
+        bottom_bar.addWidget(self.lbl_diff)
+        bottom_bar.addStretch()
+        bottom_bar.addWidget(self.chk_anim)
+        grid.addLayout(bottom_bar, 3, 0, 1, 3)
+
+        main_layout.addWidget(ctrl_group)
+
+        # Hubungkan sinyal kontrol
+        self.spread_spin.valueChanged.connect(self._on_params_changed)
+        self.port_spin.valueChanged.connect(self._on_params_changed)
+        self.stbd_spin.valueChanged.connect(self._on_params_changed)
+
+        # Timer Animasi
         self.phase = 0.0
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self._on_tick)
+        self.timer.timeout.connect(self._animate)
         self.timer.start(80)
 
-    def _make_slider(self, parent_layout, title, min_v, max_v, init_v, unit):
-        row = QHBoxLayout()
-        lbl_t = QLabel(title)
-        lbl_t.setFixedWidth(125)
-
+    def _create_control_pair(self, min_val: float, max_val: float, init_val: float, suffix: str):
+        """Membuat pasangan Slider dan DoubleSpinBox yang tersinkronisasi."""
         slider = QSlider(Qt.Horizontal)
-        slider.setRange(min_v, max_v)
-        slider.setValue(init_v)
+        slider.setRange(int(min_val * 10), int(max_val * 10))
+        slider.setValue(int(init_val * 10))
 
-        lbl_val = QLabel(f"{init_v / 10.0:.1f} {unit}")
-        lbl_val.setFixedWidth(55)
-        lbl_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        spin = QDoubleSpinBox()
+        spin.setRange(min_val, max_val)
+        spin.setSingleStep(0.1)
+        spin.setDecimals(1)
+        spin.setSuffix(suffix)
+        spin.setValue(init_val)
+        spin.setFixedWidth(82)
 
-        slider.valueChanged.connect(lambda v: lbl_val.setText(f"{v / 10.0:.1f} {unit}"))
+        # Sinkronisasi dua arah
+        slider.valueChanged.connect(lambda v: spin.setValue(v / 10.0))
+        spin.valueChanged.connect(lambda v: slider.setValue(int(round(v * 10))))
 
-        row.addWidget(lbl_t)
-        row.addWidget(slider)
-        row.addWidget(lbl_val)
-        parent_layout.addLayout(row)
-        return slider, lbl_val
+        return slider, spin
 
-    def _on_tick(self):
-        self.phase += 0.08
-        spread = self.sl_spread.value() / 10.0
-        port_w = self.sl_port.value() / 10.0
-        stbd_w = self.sl_stbd.value() / 10.0
+    def _on_params_changed(self):
+        spread = self.spread_spin.value()
+        port_w = self.port_spin.value()
+        stbd_w = self.stbd_spin.value()
+        diff = stbd_w - port_w
 
-        # Bukaan vertikal (H) sedikit menyusut jika spread terlalu lebar
-        opening = max(6.0, 14.8 - (spread - 24.9) * 0.28 + math.cos(self.phase * 0.6) * 0.15)
-        flow = 1.5 + math.sin(self.phase * 0.7) * 0.1
-        clearance = max(0.1, 0.4 + math.sin(self.phase * 0.4) * 0.15)
+        if abs(diff) <= 0.5:
+            status = "Seimbang"
+            color = "#2c5e3b"
+        elif diff > 0:
+            status = "Miring ke Kanan (Stbd lebih panjang)"
+            color = "#b35900"
+        else:
+            status = "Miring ke Kiri (Port lebih panjang)"
+            color = "#b35900"
 
-        self.trawl_view.update_state(spread, port_w, stbd_w, flow, opening, clearance, self.phase)
+        self.lbl_diff.setText(f"Selisih Warp: {diff:+.1f} m ({status})")
+        self.lbl_diff.setStyleSheet(f"font-weight: bold; color: {color};")
+
+        self.trawl_view.update_state(
+            spread=spread,
+            port_sweep=port_w,
+            stbd_sweep=stbd_w
+        )
+
+    def _animate(self):
+        if self.chk_anim.isChecked():
+            self.phase += 0.08
+            base_spread = self.spread_spin.value()
+            self.trawl_view.update_state(
+                spread=base_spread + math.sin(self.phase * 0.5) * 0.25,
+                flow=1.5 + math.sin(self.phase * 0.7) * 0.1,
+                opening=14.8 + math.cos(self.phase * 0.6) * 0.2,
+                clearance=max(0.1, 0.4 + math.sin(self.phase * 0.4) * 0.2),
+                phase=self.phase
+            )
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    demo = TrawlInteractiveDemo()
-    demo.resize(500, 820)
-    demo.show()
+    win = TrawlSimulatorWindow()
+    win.resize(520, 820)
+    win.show()
     sys.exit(app.exec())
