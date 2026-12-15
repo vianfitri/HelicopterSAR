@@ -151,10 +151,26 @@ class TrawlNmeaClientWidget(QWidget):
         except (ValueError, IndexError):
             pass
 
+    def _draw_background_grid(self, painter: QPainter, w: int, h: int, cx: float):
+        """Menggambar latar gelap dan grid referensi halus khas TV80 Night Mode."""
+        painter.fillRect(0, 0, w, h, QColor("#111822"))
+
+        # Grid halus 40px
+        painter.setPen(QPen(QColor("#1a2533"), 1.0))
+        step = 40
+        for x in range(int(cx % step), w, step):
+            painter.drawLine(x, 0, x, h)
+        for y in range(0, h, step):
+            painter.drawLine(0, y, w, y)
+
+        # Garis sumbu tengah vertikal putus-putus (Centerline kapal)
+        painter.setPen(QPen(QColor("#26384f"), 1.2, Qt.DashLine))
+        painter.drawLine(QPointF(cx, 0), QPointF(cx, h - 22))
+
     def _draw_badge_box(self, painter: QPainter, badge_text: str, box_rect: QRectF,
                         main_val: str, unit: str, prefix_zero: str = "0",
                         badge_on_right: bool = False, trend: int = 0,
-                        bg_alpha: int = 235):
+                        bg_alpha: int = 230):
         badge_size = 24.0
         gap = 3.0
 
@@ -163,18 +179,21 @@ class TrawlNmeaClientWidget(QWidget):
         else:
             badge_rect = QRectF(box_rect.left() - badge_size - gap, box_rect.top(), badge_size, badge_size)
 
+        # Lencana Biru Terang
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(QColor("#3c74a8")))
+        painter.setBrush(QBrush(QColor("#2c6ba3")))
         painter.drawRoundedRect(badge_rect, 2, 2)
 
         painter.setPen(QColor("#ffffff"))
         painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
         painter.drawText(badge_rect, Qt.AlignCenter, badge_text)
 
-        painter.setPen(QPen(QColor("#5b88b5"), 1.2))
-        painter.setBrush(QBrush(QColor(238, 241, 244, bg_alpha)))
+        # Kotak Telemetri Gelap
+        painter.setPen(QPen(QColor("#3c648c"), 1.2))
+        painter.setBrush(QBrush(QColor(22, 33, 48, bg_alpha)))
         painter.drawRect(box_rect)
 
+        # Indikator Tren Segitiga (Cyan terang agar jelas di gelap)
         if trend != 0:
             tri_x = box_rect.left() + 18
             tri_y = box_rect.center().y()
@@ -189,7 +208,7 @@ class TrawlNmeaClientWidget(QWidget):
                 tri.lineTo(tri_x - 7, tri_y - 5)
             tri.closeSubpath()
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QBrush(QColor("#1e4976")))
+            painter.setBrush(QBrush(QColor("#4fc3f7")))
             painter.drawPath(tri)
 
         if "." in main_val:
@@ -205,7 +224,8 @@ class TrawlNmeaClientWidget(QWidget):
 
         right_cursor = box_rect.right() - 8
 
-        painter.setPen(QColor("#1c446e"))
+        # Unit (Biru muda)
+        painter.setPen(QColor("#8cb3d9"))
         f_unit = QFont("Segoe UI", dec_font_size, QFont.Normal)
         painter.setFont(f_unit)
         unit_w = painter.fontMetrics().horizontalAdvance(unit)
@@ -215,7 +235,9 @@ class TrawlNmeaClientWidget(QWidget):
         )
         right_cursor -= unit_w + 1
 
+        # Angka Desimal (Putih kebiruan terang)
         if dec_part:
+            painter.setPen(QColor("#d0e6fa"))
             f_dec = QFont("Segoe UI", dec_font_size, QFont.Bold)
             painter.setFont(f_dec)
             dec_w = painter.fontMetrics().horizontalAdvance(dec_part)
@@ -225,6 +247,8 @@ class TrawlNmeaClientWidget(QWidget):
             )
             right_cursor -= dec_w + 1
 
+        # Angka Utama (Putih terang)
+        painter.setPen(QColor("#f2f7fc"))
         f_int = QFont("Segoe UI", int_font_size, QFont.Normal)
         painter.setFont(f_int)
         int_w = painter.fontMetrics().horizontalAdvance(int_part)
@@ -234,7 +258,9 @@ class TrawlNmeaClientWidget(QWidget):
         )
         right_cursor -= int_w + 6
 
+        # Angka Nol Kecil di Depan (Abu-abu kebiruan redup)
         if prefix_zero:
+            painter.setPen(QColor("#6c8eb0"))
             f_pre = QFont("Segoe UI", pre_font_size, QFont.Normal)
             painter.setFont(f_pre)
             pre_w = painter.fontMetrics().horizontalAdvance(prefix_zero)
@@ -247,15 +273,15 @@ class TrawlNmeaClientWidget(QWidget):
                                  title: str, badge_code: str, accent_color: str,
                                  brg: float, rel_brg: float, slant_rng: float, horiz_rng: float,
                                  door_pt: QPointF):
-        """Menggambar kotak telemetri 4-baris (Bearing, Rel Bearing, Slant, Horiz) khas Simrad TV80."""
-        # Garis penghubung tipis putus-putus dari kotak ke titik Trawl Door
-        painter.setPen(QPen(QColor(accent_color), 1.0, Qt.DashLine))
+        """Menggambar kotak telemetri 4-baris versi Dark Mode."""
+        # Garis penghubung putus-putus ke titik Trawl Door
+        painter.setPen(QPen(QColor(accent_color), 1.2, Qt.DashLine))
         anchor_x = box_rect.right() if box_rect.center().x() < door_pt.x() else box_rect.left()
         painter.drawLine(QPointF(anchor_x, box_rect.bottom() - 12), door_pt)
 
-        # Background Kotak Utama
-        painter.setPen(QPen(QColor("#5b88b5"), 1.2))
-        painter.setBrush(QBrush(QColor(238, 241, 244, 238)))
+        # Background Kotak Utama Gelap
+        painter.setPen(QPen(QColor("#3c648c"), 1.2))
+        painter.setBrush(QBrush(QColor(22, 33, 48, 238)))
         painter.drawRect(box_rect)
 
         # Header Bar
@@ -276,7 +302,6 @@ class TrawlNmeaClientWidget(QWidget):
             Qt.AlignVCenter | Qt.AlignRight, badge_code
         )
 
-        # Konversi Relative Bearing ke format signed (-180°..+180°) agar intuitif (Port -, Stbd +)
         signed_rb = rel_brg - 360.0 if rel_brg > 180.0 else rel_brg
 
         rows = [
@@ -292,11 +317,11 @@ class TrawlNmeaClientWidget(QWidget):
             row_rect = QRectF(box_rect.left(), ry, box_rect.width(), row_h)
 
             if idx > 0:
-                painter.setPen(QPen(QColor("#cbd6e2"), 0.8))
+                painter.setPen(QPen(QColor("#283d57"), 0.9))
                 painter.drawLine(QPointF(box_rect.left() + 4, ry), QPointF(box_rect.right() - 4, ry))
 
             # Label Kiri
-            painter.setPen(QColor("#436485"))
+            painter.setPen(QColor("#8cb3d9"))
             painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
             painter.drawText(
                 QRectF(row_rect.left() + 6, ry, row_rect.width() * 0.52, row_h),
@@ -304,7 +329,7 @@ class TrawlNmeaClientWidget(QWidget):
             )
 
             # Nilai Kanan
-            painter.setPen(QColor("#133354"))
+            painter.setPen(QColor("#f2f7fc"))
             painter.setFont(QFont("Consolas", 9.5, QFont.Bold))
             painter.drawText(
                 QRectF(row_rect.left(), ry, row_rect.width() - 6, row_h),
@@ -315,10 +340,11 @@ class TrawlNmeaClientWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-
-        painter.fillRect(0, 0, w, h, QColor("#e7e7ea"))
-
         cx = w * 0.5
+
+        # 1. Background Gelap + Grid Referensi
+        self._draw_background_grid(painter, w, h, cx)
+
         sway = math.sin(self.phase * 0.8) * 2.5
 
         # Perhitungan Geometri Dinamis
@@ -332,7 +358,6 @@ class TrawlNmeaClientWidget(QWidget):
         sweep_len_offset = max(-20.0, min(35.0, (avg_sweep - self.nominal_sweep) * 1.4))
         skew_x = max(-32.0, min(32.0, warp_diff * 2.2))
 
-        # Turunkan sedikit posisi pintu agar memberi ruang bagi Telemetry Box Port & Stbd di atas
         base_door_y = 135.0
         max_door_half = w * 0.42
         door_half_span = min(max_door_half, 165.0 * spread_ratio)
@@ -377,24 +402,27 @@ class TrawlNmeaClientWidget(QWidget):
         mid_cx = cx + skew_x * 0.85 + sway * 0.85
         cod_cx = cx + skew_x * 1.15 + sway * 1.1
 
-        # 1. Kabel Sweeps & Trawl Doors
-        painter.setPen(QPen(QColor("#3b73a8"), 2.0))
+        # 2. Kabel Sweeps & Trawl Doors (Kontras Tinggi untuk Dark Mode)
+        # Garis penghubung antar door (Cyan terang)
+        painter.setPen(QPen(QColor("#4ea8de"), 2.0))
         painter.drawLine(port_door, stbd_door)
 
-        painter.setPen(QPen(QColor("#555a60"), 1.8))
+        # Kabel Sweeps (Abu-abu baja terang)
+        painter.setPen(QPen(QColor("#8d9eb5"), 1.8))
         painter.drawLine(port_door, port_mid)
         painter.drawLine(port_mid, port_wing)
         painter.drawLine(stbd_door, stbd_mid)
         painter.drawLine(stbd_mid, stbd_wing)
 
-        # Titik Lingkaran Port Door (Merah maritim) & Starboard Door (Hijau maritim)
-        painter.setPen(QPen(QColor("#1e4976"), 1.5))
-        painter.setBrush(QBrush(QColor("#c93838")))
-        painter.drawEllipse(port_door, 6.0, 6.0)
+        # Titik Lingkaran Port Door & Starboard Door dengan ring luar terang
+        painter.setPen(QPen(QColor("#e2edf8"), 1.6))
+        painter.setBrush(QBrush(QColor("#e04848")))
+        painter.drawEllipse(port_door, 6.2, 6.2)
 
-        painter.setBrush(QBrush(QColor("#1e8c45")))
-        painter.drawEllipse(stbd_door, 6.0, 6.0)
+        painter.setBrush(QBrush(QColor("#28b85c")))
+        painter.drawEllipse(stbd_door, 6.2, 6.2)
 
+        # Label Panjang Kabel (Dark Slate Box)
         is_imbalanced = abs(warp_diff) > 1.5
         for pt_top, pt_bot, val_txt in [
             (port_door, port_mid, f"{self.port_sweep:.1f}m"),
@@ -403,14 +431,15 @@ class TrawlNmeaClientWidget(QWidget):
             mx = (pt_top.x() + pt_bot.x()) * 0.5
             my = (pt_top.y() + pt_bot.y()) * 0.5 + 8
             lbl_box = QRectF(mx - 32, my - 11, 64, 22)
-            painter.setPen(QPen(QColor("#d97724" if is_imbalanced else "#759bc0"), 1.2))
-            painter.setBrush(QBrush(QColor("#fff3e6" if is_imbalanced else "#eef1f4")))
+            painter.setPen(QPen(QColor("#f59e0b" if is_imbalanced else "#476c91"), 1.2))
+            painter.setBrush(QBrush(QColor("#332211" if is_imbalanced else "#182433")))
             painter.drawRect(lbl_box)
-            painter.setPen(QColor("#8a4100" if is_imbalanced else "#1c446e"))
+            painter.setPen(QColor("#fbbf24" if is_imbalanced else "#e2edf8"))
             painter.setFont(QFont("Segoe UI", 10, QFont.Bold if is_imbalanced else QFont.Normal))
             painter.drawText(lbl_box, Qt.AlignCenter, val_txt)
 
-        # 2. Badan Jaring (Cod-end Merah, Belly Biru, Mulut Hijau)
+        # 3. Badan Jaring (Cod-end Merah, Belly Biru, Mulut Hijau - Palet Dark Mode)
+        # --- SEGMEN 3: COD-END MERAH ---
         red_path = QPainterPath()
         red_path.moveTo(cod_cx - blue_half_w, blue_end_y)
         red_path.quadTo(cod_cx, blue_end_y + 7, cod_cx + blue_half_w, blue_end_y)
@@ -420,20 +449,21 @@ class TrawlNmeaClientWidget(QWidget):
         red_path.closeSubpath()
 
         grad_red = QLinearGradient(cod_cx - blue_half_w, 0, cod_cx + blue_half_w, 0)
-        grad_red.setColorAt(0.0, QColor("#b86b6b"))
-        grad_red.setColorAt(0.35, QColor("#e38b8b"))
-        grad_red.setColorAt(0.75, QColor("#d47a7a"))
-        grad_red.setColorAt(1.0, QColor("#9c5252"))
-        painter.setPen(QPen(QColor("#a85c5c"), 1.0))
+        grad_red.setColorAt(0.0, QColor("#7a2e2e"))
+        grad_red.setColorAt(0.35, QColor("#b84b4b"))
+        grad_red.setColorAt(0.75, QColor("#9e3c3c"))
+        grad_red.setColorAt(1.0, QColor("#662424"))
+        painter.setPen(QPen(QColor("#d96c6c"), 1.2))
         painter.setBrush(QBrush(grad_red))
         painter.drawPath(red_path)
 
-        painter.setPen(QPen(QColor("#b56262"), 0.9))
+        painter.setPen(QPen(QColor("#cf6363"), 1.0))
         for frac in (0.32, 0.65):
             ry = blue_end_y + (cod_end_y - blue_end_y) * frac
             hw = blue_half_w * (1 - frac) + cod_tip_half_w * frac
             painter.drawLine(QPointF(cod_cx - hw + 2, ry), QPointF(cod_cx + hw - 2, ry))
 
+        # --- SEGMEN 2: BELLY BIRU ---
         blue_path = QPainterPath()
         blue_path.moveTo(mid_cx - green_half_w, green_end_y)
         blue_path.quadTo(mid_cx, green_end_y + 10, mid_cx + green_half_w, green_end_y)
@@ -442,21 +472,22 @@ class TrawlNmeaClientWidget(QWidget):
         blue_path.closeSubpath()
 
         grad_blue = QLinearGradient(mid_cx - green_half_w, 0, mid_cx + green_half_w, 0)
-        grad_blue.setColorAt(0.0, QColor("#5d9bc7"))
-        grad_blue.setColorAt(0.35, QColor("#86c2eb"))
-        grad_blue.setColorAt(0.75, QColor("#6fb0de"))
-        grad_blue.setColorAt(1.0, QColor("#4982ab"))
-        painter.setPen(QPen(QColor("#528cb5"), 1.0))
+        grad_blue.setColorAt(0.0, QColor("#255378"))
+        grad_blue.setColorAt(0.35, QColor("#3f82b5"))
+        grad_blue.setColorAt(0.75, QColor("#326d9c"))
+        grad_blue.setColorAt(1.0, QColor("#1d4363"))
+        painter.setPen(QPen(QColor("#5ea3d6"), 1.2))
         painter.setBrush(QBrush(grad_blue))
         painter.drawPath(blue_path)
 
-        painter.setPen(QPen(QColor("#5696c4"), 1.0))
+        painter.setPen(QPen(QColor("#5599cc"), 1.0))
         for frac in (0.27, 0.54, 0.80):
             by = green_end_y + (blue_end_y - green_end_y) * frac
             hw = green_half_w * (1 - frac) + blue_half_w * frac
             bcx = mid_cx * (1 - frac) + cod_cx * frac
             painter.drawLine(QPointF(bcx - hw + 2, by), QPointF(bcx + hw - 2, by))
 
+        # --- SEGMEN 1: MULUT & SAYAP JARING HIJAU ---
         wing_mid_x = (port_wing.x() + stbd_wing.x()) * 0.5
         wing_mid_y = (port_wing.y() + stbd_wing.y()) * 0.5
 
@@ -472,28 +503,28 @@ class TrawlNmeaClientWidget(QWidget):
         green_path.closeSubpath()
 
         grad_green = QLinearGradient(port_wing.x(), 0, stbd_wing.x(), 0)
-        grad_green.setColorAt(0.0, QColor(115, 175, 120, 215))
-        grad_green.setColorAt(0.35, QColor(156, 214, 160, 215))
-        grad_green.setColorAt(0.75, QColor(134, 194, 138, 215))
-        grad_green.setColorAt(1.0, QColor(98, 156, 103, 215))
-        painter.setPen(QPen(QColor("#69a86e"), 1.2))
+        grad_green.setColorAt(0.0, QColor(38, 89, 53, 215))
+        grad_green.setColorAt(0.35, QColor(62, 138, 84, 215))
+        grad_green.setColorAt(0.75, QColor(49, 115, 68, 215))
+        grad_green.setColorAt(1.0, QColor(31, 74, 44, 215))
+        painter.setPen(QPen(QColor("#5ec47c"), 1.3))
         painter.setBrush(QBrush(grad_green))
         painter.drawPath(green_path)
 
-        # 3. Headrope & Footrope
+        # 4. Headrope & Footrope (Garis lebih terang agar kontras di latar gelap)
         hr_path = QPainterPath()
         hr_ctrl = QPointF(wing_mid_x, wing_mid_y + 46 * stretch_y)
         hr_path.moveTo(port_wing)
         hr_path.quadTo(hr_ctrl, stbd_wing)
-        painter.setPen(QPen(QColor("#528c56"), 1.6))
+        painter.setPen(QPen(QColor("#7ce098"), 1.8))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(hr_path)
 
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(QColor("#e8d425")))
+        painter.setBrush(QBrush(QColor("#ffe63b")))
         for i in range(1, 18):
             pt = hr_path.pointAtPercent(i / 18.0)
-            painter.drawEllipse(pt, 2.3, 2.3)
+            painter.drawEllipse(pt, 2.4, 2.4)
 
         fr_path = QPainterPath()
         fr_start = QPointF(port_wing.x() + 8 * spread_ratio, port_wing.y() + 14)
@@ -501,31 +532,32 @@ class TrawlNmeaClientWidget(QWidget):
         fr_ctrl = QPointF(wing_mid_x + skew_x * 0.25, wing_mid_y + 145 * stretch_y)
         fr_path.moveTo(fr_start)
         fr_path.quadTo(fr_ctrl, fr_end)
-        painter.setPen(QPen(QColor("#4c5752"), 2.0))
+        painter.setPen(QPen(QColor("#9aa8b8"), 2.0))
         painter.drawPath(fr_path)
 
-        painter.setBrush(QBrush(QColor("#2c3330")))
+        painter.setPen(QPen(QColor("#cbd5e1"), 0.8))
+        painter.setBrush(QBrush(QColor("#1e293b")))
         for i in range(1, 14):
             pt = fr_path.pointAtPercent(i / 14.0)
-            painter.drawRect(QRectF(pt.x() - 2.2, pt.y() - 2.2, 4.4, 4.4))
+            painter.drawRect(QRectF(pt.x() - 2.3, pt.y() - 2.3, 4.6, 4.6))
 
-        # 4. Kotak Telemetri Atas: Door Spread (S) & Heading Badge
+        # 5. Kotak Telemetri Atas: Door Spread (S) & Heading Badge
         s_box = QRectF(cx - 105, 14, 210, 50)
         self._draw_badge_box(
             painter, "S", s_box, f"{self.door_spread:.1f}", "m",
             prefix_zero="0" if self.door_spread < 100 else "", badge_on_right=True
         )
 
-        # Badge Vessel Heading (HDG) kecil di bawah kotak S
+        # Badge Vessel Heading (HDG)
         hdg_pill = QRectF(cx - 52, 68, 104, 20)
-        painter.setPen(QPen(QColor("#5b88b5"), 1.0))
-        painter.setBrush(QBrush(QColor("#eef1f4")))
+        painter.setPen(QPen(QColor("#3c648c"), 1.0))
+        painter.setBrush(QBrush(QColor("#182433")))
         painter.drawRoundedRect(hdg_pill, 3, 3)
-        painter.setPen(QColor("#1c446e"))
+        painter.setPen(QColor("#93c5fd"))
         painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
         painter.drawText(hdg_pill, Qt.AlignCenter, f"HDG {self.vessel_heading:05.1f}° T")
 
-        # Panah putih + Lingkaran C merah
+        # Panah + Lingkaran C merah
         arrow = QPainterPath()
         arrow.moveTo(cx, 92)
         arrow.lineTo(cx + 10, 102)
@@ -535,19 +567,19 @@ class TrawlNmeaClientWidget(QWidget):
         arrow.lineTo(cx - 4, 102)
         arrow.lineTo(cx - 10, 102)
         arrow.closeSubpath()
-        painter.setPen(QPen(QColor("#4a79a8"), 1.2))
-        painter.setBrush(QBrush(QColor("#ffffff")))
+        painter.setPen(QPen(QColor("#4ea8de"), 1.2))
+        painter.setBrush(QBrush(QColor("#1e2f42")))
         painter.drawPath(arrow)
 
         c_circle = QRectF(cx - 14, 116, 28, 28)
-        painter.setPen(QPen(QColor("#4a79a8"), 1.2))
-        painter.setBrush(QBrush(QColor("#eef1f4")))
+        painter.setPen(QPen(QColor("#4ea8de"), 1.2))
+        painter.setBrush(QBrush(QColor("#182433")))
         painter.drawEllipse(c_circle)
-        painter.setPen(QColor("#d92626"))
+        painter.setPen(QColor("#ff5252"))
         painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
         painter.drawText(c_circle, Qt.AlignCenter, "C")
 
-        # 5. TELEMETRY BOX BARU: PORT DOOR (Kiri Atas) & STARBOARD DOOR (Kanan Atas)
+        # 6. Telemetry Box Port Door & Starboard Door
         box_w = 166.0
         box_h = 104.0
         port_box = QRectF(12, 14, box_w, box_h)
@@ -555,7 +587,7 @@ class TrawlNmeaClientWidget(QWidget):
 
         self._draw_door_telemetry_box(
             painter, port_box,
-            title="PORT DOOR", badge_code="DP", accent_color="#b83737",
+            title="PORT DOOR", badge_code="DP", accent_color="#c43b3b",
             brg=self.port_brg, rel_brg=self.port_rel_brg,
             slant_rng=self.port_slant_rng, horiz_rng=self.port_horiz_rng,
             door_pt=port_door
@@ -563,13 +595,13 @@ class TrawlNmeaClientWidget(QWidget):
 
         self._draw_door_telemetry_box(
             painter, stbd_box,
-            title="STBD DOOR", badge_code="DS", accent_color="#1f7a3f",
+            title="STBD DOOR", badge_code="DS", accent_color="#228b47",
             brg=self.stbd_brg, rel_brg=self.stbd_rel_brg,
             slant_rng=self.stbd_slant_rng, horiz_rng=self.stbd_horiz_rng,
             door_pt=stbd_door
         )
 
-        # 6. Kotak Telemetri Tengah Mulut Jaring (F1, H, G)
+        # 7. Kotak Telemetri Tengah Mulut Jaring (F1, H, G)
         hud_cx = cx + skew_x * 0.45
         hud_top = wing_mid_y - 38
 
@@ -586,17 +618,18 @@ class TrawlNmeaClientWidget(QWidget):
             badge_on_right=False, trend=self.opening_trend
         )
 
+        # Kotak G (Ground Clearance - Dark Mode)
         g_box = QRectF(hud_cx - 68, hud_top + 72, 136, 74)
         g_badge = QRectF(g_box.left() - 27, g_box.top(), 24, 24)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(QColor("#3c74a8")))
+        painter.setBrush(QBrush(QColor("#2c6ba3")))
         painter.drawRoundedRect(g_badge, 2, 2)
         painter.setPen(QColor("#ffffff"))
         painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
         painter.drawText(g_badge, Qt.AlignCenter, "G")
 
-        painter.setPen(QPen(QColor("#5b88b5"), 1.2))
-        painter.setBrush(QBrush(QColor(235, 242, 236, 175)))
+        painter.setPen(QPen(QColor("#3c648c"), 1.2))
+        painter.setBrush(QBrush(QColor(22, 33, 48, 200)))
         painter.drawRect(g_box)
 
         wedge_left = g_box.left() + 26
@@ -609,38 +642,42 @@ class TrawlNmeaClientWidget(QWidget):
         wedge_path.closeSubpath()
 
         grad_wedge = QLinearGradient(wedge_left, 0, wedge_right, 0)
-        grad_wedge.setColorAt(0.0, QColor("#e6e8eb"))
-        grad_wedge.setColorAt(1.0, QColor("#8f969e"))
-        painter.setPen(QPen(QColor("#6e757d"), 1.0))
+        grad_wedge.setColorAt(0.0, QColor("#2c3e50"))
+        grad_wedge.setColorAt(1.0, QColor("#64748b"))
+        painter.setPen(QPen(QColor("#94a3b8"), 1.0))
         painter.setBrush(QBrush(grad_wedge))
         painter.drawPath(wedge_path)
 
         bar_rect = QRectF(wedge_right - 8, wedge_bot - 11, 7, 11)
-        painter.setPen(QPen(QColor("#2c5e3b"), 1.0))
-        painter.setBrush(QBrush(QColor("#149e49")))
+        painter.setPen(QPen(QColor("#4ade80"), 1.0))
+        painter.setBrush(QBrush(QColor("#16a34a")))
         painter.drawRect(bar_rect)
 
-        painter.setPen(QColor("#1c446e"))
+        painter.setPen(QColor("#f2f7fc"))
         painter.setFont(QFont("Segoe UI", 16))
         painter.drawText(
             QRectF(g_box.left(), g_box.top() + 44, g_box.width() - 12, 26),
             Qt.AlignCenter, f"{self.clearance:.1f}"
         )
+        painter.setPen(QColor("#8cb3d9"))
         painter.setFont(QFont("Segoe UI", 11))
         painter.drawText(
             QRectF(g_box.left() + 34, g_box.top() + 47, g_box.width() - 12, 24),
             Qt.AlignCenter, "m"
         )
 
-        # Status Bar NMEA 0183
+        # 8. Status Bar NMEA 0183 (Dark)
         status_rect = QRectF(0, h - 22, w, 22)
-        painter.fillRect(status_rect, QColor("#d9dde2"))
-        dot_color = QColor("#149e49") if self.is_connected else QColor("#d97724")
+        painter.fillRect(status_rect, QColor("#0c121a"))
+        painter.setPen(QPen(QColor("#233245"), 1.0))
+        painter.drawLine(0, h - 22, w, h - 22)
+
+        dot_color = QColor("#22c55e") if self.is_connected else QColor("#f59e0b")
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(dot_color))
         painter.drawEllipse(QPointF(14, h - 11), 4.5, 4.5)
 
-        painter.setPen(QColor("#2b3b4c"))
+        painter.setPen(QColor("#cbd5e1"))
         painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
         info_txt = f"{self.conn_status}  |  RX OK: {self.valid_packets}  |  Err: {self.bad_checksums}"
         painter.drawText(QRectF(24, h - 22, w - 30, 22), Qt.AlignVCenter | Qt.AlignLeft, info_txt)
@@ -649,7 +686,8 @@ class TrawlNmeaClientWidget(QWidget):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     win = QWidget()
-    win.setWindowTitle("Simrad TV80 - NMEA 0183 Trawl Client")
+    win.setWindowTitle("Simrad TV80 - NMEA 0183 Trawl Client (Dark Mode)")
+    win.setStyleSheet("background-color: #111822;")
     layout = QVBoxLayout(win)
     layout.setContentsMargins(0, 0, 0, 0)
 
