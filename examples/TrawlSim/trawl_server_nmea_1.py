@@ -29,7 +29,7 @@ class TrawlNmeaServer(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._broadcast_tick)
-        self.timer.start(100)  # 10 Hz standar NMEA maritim
+        self.timer.start(100)  # 10 Hz
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -46,39 +46,49 @@ class TrawlNmeaServer(QWidget):
         net_layout.addWidget(self.lbl_clients)
         layout.addWidget(net_group)
 
-        # Panel Kontrol Geometri
-        ctrl_group = QGroupBox("Kontrol Simulasi Sensor Trawl")
+        # Panel Kontrol Geometri & Kapal
+        ctrl_group = QGroupBox("Kontrol Simulasi Kapal & Sensor Trawl")
         grid = QGridLayout(ctrl_group)
 
+        self.hdg_slider, self.hdg_spin = self._create_pair(0.0, 359.9, 45.0, " °")
+        grid.addWidget(QLabel("Vessel Heading (HDG):"), 0, 0)
+        grid.addWidget(self.hdg_slider, 0, 1)
+        grid.addWidget(self.hdg_spin, 0, 2)
+
+        self.depth_slider, self.depth_spin = self._create_pair(10.0, 300.0, 85.0, " m")
+        grid.addWidget(QLabel("Trawl Depth (Z):"), 1, 0)
+        grid.addWidget(self.depth_slider, 1, 1)
+        grid.addWidget(self.depth_spin, 1, 2)
+
         self.spread_slider, self.spread_spin = self._create_pair(10.0, 50.0, 24.9, " m")
-        grid.addWidget(QLabel("Door Spread (S):"), 0, 0)
-        grid.addWidget(self.spread_slider, 0, 1)
-        grid.addWidget(self.spread_spin, 0, 2)
+        grid.addWidget(QLabel("Door Spread (S):"), 2, 0)
+        grid.addWidget(self.spread_slider, 2, 1)
+        grid.addWidget(self.spread_spin, 2, 2)
 
         self.port_slider, self.port_spin = self._create_pair(20.0, 60.0, 34.3, " m")
-        grid.addWidget(QLabel("Port Warp (Kiri):"), 1, 0)
-        grid.addWidget(self.port_slider, 1, 1)
-        grid.addWidget(self.port_spin, 1, 2)
+        grid.addWidget(QLabel("Port Warp (Kiri):"), 3, 0)
+        grid.addWidget(self.port_slider, 3, 1)
+        grid.addWidget(self.port_spin, 3, 2)
 
         self.stbd_slider, self.stbd_spin = self._create_pair(20.0, 60.0, 34.0, " m")
-        grid.addWidget(QLabel("Stbd Warp (Kanan):"), 2, 0)
-        grid.addWidget(self.stbd_slider, 2, 1)
-        grid.addWidget(self.stbd_spin, 2, 2)
+        grid.addWidget(QLabel("Stbd Warp (Kanan):"), 4, 0)
+        grid.addWidget(self.stbd_slider, 4, 1)
+        grid.addWidget(self.stbd_spin, 4, 2)
 
         self.flow_slider, self.flow_spin = self._create_pair(0.0, 5.0, 1.5, " kn")
-        grid.addWidget(QLabel("Flow Speed (F1):"), 3, 0)
-        grid.addWidget(self.flow_slider, 3, 1)
-        grid.addWidget(self.flow_spin, 3, 2)
+        grid.addWidget(QLabel("Flow Speed (F1):"), 5, 0)
+        grid.addWidget(self.flow_slider, 5, 1)
+        grid.addWidget(self.flow_spin, 5, 2)
 
         self.open_slider, self.open_spin = self._create_pair(2.0, 25.0, 14.8, " m")
-        grid.addWidget(QLabel("Vertical Opening (H):"), 4, 0)
-        grid.addWidget(self.open_slider, 4, 1)
-        grid.addWidget(self.open_spin, 4, 2)
+        grid.addWidget(QLabel("Vertical Opening (H):"), 6, 0)
+        grid.addWidget(self.open_slider, 6, 1)
+        grid.addWidget(self.open_spin, 6, 2)
 
         self.clear_slider, self.clear_spin = self._create_pair(0.0, 15.0, 0.4, " m")
-        grid.addWidget(QLabel("Ground Clearance (G):"), 5, 0)
-        grid.addWidget(self.clear_slider, 5, 1)
-        grid.addWidget(self.clear_spin, 5, 2)
+        grid.addWidget(QLabel("Ground Clearance (G):"), 7, 0)
+        grid.addWidget(self.clear_slider, 7, 1)
+        grid.addWidget(self.clear_spin, 7, 2)
 
         bottom_bar = QHBoxLayout()
         self.lbl_diff = QLabel("Selisih Warp: -0.3 m (Seimbang)")
@@ -92,7 +102,7 @@ class TrawlNmeaServer(QWidget):
         bottom_bar.addStretch()
         bottom_bar.addWidget(self.chk_anim)
         bottom_bar.addWidget(btn_reset)
-        grid.addLayout(bottom_bar, 6, 0, 1, 3)
+        grid.addLayout(bottom_bar, 8, 0, 1, 3)
 
         layout.addWidget(ctrl_group)
 
@@ -101,14 +111,15 @@ class TrawlNmeaServer(QWidget):
         nmea_layout = QVBoxLayout(nmea_group)
         self.txt_nmea = QTextEdit()
         self.txt_nmea.setReadOnly(True)
-        self.txt_nmea.setFixedHeight(68)
-        self.txt_nmea.setFont(QFont("Consolas", 10))
+        self.txt_nmea.setFixedHeight(105)
+        self.txt_nmea.setFont(QFont("Consolas", 9.5))
         self.txt_nmea.setStyleSheet("background-color: #16222f; color: #5ce68a; border-radius: 4px;")
         nmea_layout.addWidget(self.txt_nmea)
         layout.addWidget(nmea_group)
 
-        for spin in (self.spread_spin, self.port_spin, self.stbd_spin,
-                     self.flow_spin, self.open_spin, self.clear_spin):
+        for spin in (self.hdg_spin, self.depth_spin, self.spread_spin,
+                     self.port_spin, self.stbd_spin, self.flow_spin,
+                     self.open_spin, self.clear_spin):
             spin.valueChanged.connect(self._on_param_changed)
 
     def _create_pair(self, min_val, max_val, init_val, suffix):
@@ -129,6 +140,8 @@ class TrawlNmeaServer(QWidget):
         return slider, spin
 
     def _reset_defaults(self):
+        self.hdg_spin.setValue(45.0)
+        self.depth_spin.setValue(85.0)
         self.spread_spin.setValue(24.9)
         self.port_spin.setValue(34.3)
         self.stbd_spin.setValue(34.0)
@@ -179,9 +192,45 @@ class TrawlNmeaServer(QWidget):
             self.phase += 0.08
         self._send_nmea_telemetry()
 
+    def _compute_door_acoustics(self, hdg: float, depth: float, spread: float,
+                                port_warp: float, stbd_warp: float, wobble: float):
+        """
+        Menghitung Bearing (True), Relative Bearing, Slant Range, dan Horizontal Range
+        untuk Port Door dan Starboard Door berdasarkan posisi relatif terhadap buritan kapal.
+        """
+        half_spread = spread * 0.5
+        # Asumsi panjang warp total dari kapal ke pintu = faktor pengali warp/sweep (~6.5x)
+        port_aft_dist = port_warp * 6.5 + math.sin(self.phase * 0.4) * 0.4 * wobble
+        stbd_aft_dist = stbd_warp * 6.5 + math.cos(self.phase * 0.4) * 0.4 * wobble
+
+        # Port Door (sisi kiri belakang kapal: x negatif, y negatif terhadap haluan)
+        port_x = -half_spread
+        port_y = -port_aft_dist
+        port_hr = math.hypot(port_x, port_y)
+        port_sr = math.hypot(port_hr, depth)
+        # Relative bearing: 0° = haluan depan, 180° = buritan, >180° = sisi kiri (Port)
+        port_rb = (math.degrees(math.atan2(port_x, port_y)) + 360.0) % 360.0
+        port_brg = (hdg + port_rb) % 360.0
+
+        # Starboard Door (sisi kanan belakang kapal: x positif, y negatif terhadap haluan)
+        stbd_x = half_spread
+        stbd_y = -stbd_aft_dist
+        stbd_hr = math.hypot(stbd_x, stbd_y)
+        stbd_sr = math.hypot(stbd_hr, depth)
+        # Relative bearing: <180° = sisi kanan (Starboard)
+        stbd_rb = (math.degrees(math.atan2(stbd_x, stbd_y)) + 360.0) % 360.0
+        stbd_brg = (hdg + stbd_rb) % 360.0
+
+        return {
+            "port": (port_brg, port_rb, port_sr, port_hr),
+            "stbd": (stbd_brg, stbd_rb, stbd_sr, stbd_hr),
+        }
+
     def _send_nmea_telemetry(self):
         wobble = 1.0 if self.chk_anim.isChecked() else 0.0
 
+        hdg = (self.hdg_spin.value() + math.sin(self.phase * 0.3) * 0.5 * wobble) % 360.0
+        depth = self.depth_spin.value()
         spread = self.spread_spin.value() + math.sin(self.phase * 0.5) * 0.25 * wobble
         port_w = self.port_spin.value()
         stbd_w = self.stbd_spin.value()
@@ -189,19 +238,34 @@ class TrawlNmeaServer(QWidget):
         opening = max(0.5, self.open_spin.value() + math.cos(self.phase * 0.6) * 0.2 * wobble)
         clearance = max(0.0, self.clear_spin.value() + math.sin(self.phase * 0.4) * 0.15 * wobble)
 
-        # Kalimat 1: $PSIMP,D (Door Spread & Warp Lengths + Phase)
-        # Format: $PSIMP,D,<spread_m>,M,<port_warp_m>,M,<stbd_warp_m>,M,<phase_rad>,A*CSUM
+        acoustics = self._compute_door_acoustics(hdg, depth, spread, port_w, stbd_w, wobble)
+        p_brg, p_rb, p_sr, p_hr = acoustics["port"]
+        s_brg, s_rb, s_sr, s_hr = acoustics["stbd"]
+
+        # 1. $HEHDT: Vessel True Heading
+        nmea_hdg = build_nmea_sentence(f"HEHDT,{hdg:.1f},T")
+
+        # 2. $PSIMP,D: Door Spread & Warp Lengths
         nmea_door = build_nmea_sentence(
             f"PSIMP,D,{spread:.2f},M,{port_w:.1f},M,{stbd_w:.1f},M,{self.phase:.3f},A"
         )
 
-        # Kalimat 2: $PTSAL (Trawl Sensor Acoustic Link: Flow, Vertical Opening, Clearance)
-        # Format: $PTSAL,<flow_kn>,N,<opening_m>,M,<clearance_m>,M,A*CSUM
+        # 3. $PSIMP,P,P: Port Door Acoustic Position (True Brg, Rel Brg, Slant Rng, Horiz Rng)
+        nmea_port_pos = build_nmea_sentence(
+            f"PSIMP,P,P,{p_brg:.1f},T,{p_rb:.1f},R,{p_sr:.1f},M,{p_hr:.1f},M,A"
+        )
+
+        # 4. $PSIMP,P,S: Starboard Door Acoustic Position
+        nmea_stbd_pos = build_nmea_sentence(
+            f"PSIMP,P,S,{s_brg:.1f},T,{s_rb:.1f},R,{s_sr:.1f},M,{s_hr:.1f},M,A"
+        )
+
+        # 5. $PTSAL: Net Sensors (Flow, Vertical Opening, Clearance)
         nmea_net = build_nmea_sentence(
             f"PTSAL,{flow:.2f},N,{opening:.2f},M,{clearance:.2f},M,A"
         )
 
-        packet = nmea_door + nmea_net
+        packet = nmea_hdg + nmea_door + nmea_port_pos + nmea_stbd_pos + nmea_net
         self.txt_nmea.setPlainText(packet.strip())
 
         if not self.clients:
@@ -216,6 +280,6 @@ class TrawlNmeaServer(QWidget):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     win = TrawlNmeaServer(host="127.0.0.1", port=5050)
-    win.resize(500, 410)
+    win.resize(520, 500)
     win.show()
     sys.exit(app.exec())

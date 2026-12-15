@@ -12,7 +12,7 @@ from nmea_codec import parse_nmea_sentence
 class TrawlNmeaClientWidget(QWidget):
     def __init__(self, host="127.0.0.1", port=5050, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(480, 680)
+        self.setMinimumSize(620, 740)
 
         self.host = host
         self.port = port
@@ -22,7 +22,8 @@ class TrawlNmeaClientWidget(QWidget):
         self.valid_packets = 0
         self.bad_checksums = 0
 
-        # Data Telemetri Default
+        # Data Telemetri Utama
+        self.vessel_heading = 45.0
         self.door_spread = 24.9
         self.port_sweep = 34.3
         self.stbd_sweep = 34.0
@@ -31,6 +32,17 @@ class TrawlNmeaClientWidget(QWidget):
         self.opening_trend = 1
         self.clearance = 0.4
         self.phase = 0.0
+
+        # Data Akustik Port Door & Starboard Door
+        self.port_brg = 228.3
+        self.port_rel_brg = 183.3
+        self.port_slant_rng = 238.7
+        self.port_horiz_rng = 223.3
+
+        self.stbd_brg = 221.8
+        self.stbd_rel_brg = 176.8
+        self.stbd_slant_rng = 236.9
+        self.stbd_horiz_rng = 221.4
 
         self.nominal_spread = 25.0
         self.nominal_sweep = 34.0
@@ -70,7 +82,6 @@ class TrawlNmeaClientWidget(QWidget):
         self.update()
 
     def _on_ready_read(self):
-        """Membaca stream NMEA 0183 berakhiran CRLF dan memvalidasi checksum."""
         self.rx_buffer += bytes(self.socket.readAll())
         while b"\n" in self.rx_buffer:
             raw_line, self.rx_buffer = self.rx_buffer.split(b"\n", 1)
@@ -89,18 +100,44 @@ class TrawlNmeaClientWidget(QWidget):
 
     def _handle_nmea_sentence(self, formatter: str, fields: list):
         try:
+            # $HEHDT,<hdg>,T
+            if formatter == "HEHDT" and len(fields) >= 2:
+                self.vessel_heading = float(fields[0])
+                self.update()
+
             # $PSIMP,D,<spread>,M,<port_warp>,M,<stbd_warp>,M,<phase>,A
-            if formatter == "PSIMP" and len(fields) >= 9 and fields[0] == "D":
-                if fields[8] == "A":  # Status 'A' = Active/Valid
+            elif formatter == "PSIMP" and len(fields) >= 9 and fields[0] == "D":
+                if fields[8] == "A":
                     self.door_spread = float(fields[1])
                     self.port_sweep = float(fields[3])
                     self.stbd_sweep = float(fields[5])
                     self.phase = float(fields[7])
                     self.update()
 
+            # $PSIMP,P,<P/S>,<brg>,T,<rel_brg>,R,<slant_rng>,M,<horiz_rng>,M,A
+            elif formatter == "PSIMP" and len(fields) >= 11 and fields[0] == "P":
+                if fields[10] == "A":
+                    side = fields[1]
+                    brg = float(fields[2])
+                    rel_brg = float(fields[4])
+                    slant_rng = float(fields[6])
+                    horiz_rng = float(fields[8])
+
+                    if side == "P":
+                        self.port_brg = brg
+                        self.port_rel_brg = rel_brg
+                        self.port_slant_rng = slant_rng
+                        self.port_horiz_rng = horiz_rng
+                    elif side == "S":
+                        self.stbd_brg = brg
+                        self.stbd_rel_brg = rel_brg
+                        self.stbd_slant_rng = slant_rng
+                        self.stbd_horiz_rng = horiz_rng
+                    self.update()
+
             # $PTSAL,<flow>,N,<opening>,M,<clearance>,M,A
             elif formatter == "PTSAL" and len(fields) >= 7:
-                if fields[6] == "A":  # Status 'A' = Active/Valid
+                if fields[6] == "A":
                     new_opening = float(fields[2])
                     if new_opening > self.vertical_opening + 0.01:
                         self.opening_trend = 1
@@ -206,6 +243,74 @@ class TrawlNmeaClientWidget(QWidget):
                 Qt.AlignTop | Qt.AlignRight, prefix_zero
             )
 
+    def _draw_door_telemetry_box(self, painter: QPainter, box_rect: QRectF,
+                                 title: str, badge_code: str, accent_color: str,
+                                 brg: float, rel_brg: float, slant_rng: float, horiz_rng: float,
+                                 door_pt: QPointF):
+        """Menggambar kotak telemetri 4-baris (Bearing, Rel Bearing, Slant, Horiz) khas Simrad TV80."""
+        # Garis penghubung tipis putus-putus dari kotak ke titik Trawl Door
+        painter.setPen(QPen(QColor(accent_color), 1.0, Qt.DashLine))
+        anchor_x = box_rect.right() if box_rect.center().x() < door_pt.x() else box_rect.left()
+        painter.drawLine(QPointF(anchor_x, box_rect.bottom() - 12), door_pt)
+
+        # Background Kotak Utama
+        painter.setPen(QPen(QColor("#5b88b5"), 1.2))
+        painter.setBrush(QBrush(QColor(238, 241, 244, 238)))
+        painter.drawRect(box_rect)
+
+        # Header Bar
+        header_h = 20.0
+        header_rect = QRectF(box_rect.left(), box_rect.top(), box_rect.width(), header_h)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(QColor(accent_color)))
+        painter.drawRect(header_rect)
+
+        painter.setPen(QColor("#ffffff"))
+        painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+        painter.drawText(
+            QRectF(header_rect.left() + 6, header_rect.top(), header_rect.width() - 12, header_h),
+            Qt.AlignVCenter | Qt.AlignLeft, title
+        )
+        painter.drawText(
+            QRectF(header_rect.left() + 6, header_rect.top(), header_rect.width() - 12, header_h),
+            Qt.AlignVCenter | Qt.AlignRight, badge_code
+        )
+
+        # Konversi Relative Bearing ke format signed (-180°..+180°) agar intuitif (Port -, Stbd +)
+        signed_rb = rel_brg - 360.0 if rel_brg > 180.0 else rel_brg
+
+        rows = [
+            ("BRG (True)", f"{brg:05.1f}°"),
+            ("REL BRG", f"{signed_rb:+06.1f}°"),
+            ("SLANT RNG", f"{slant_rng:05.1f} m"),
+            ("HORIZ RNG", f"{horiz_rng:05.1f} m"),
+        ]
+
+        row_h = (box_rect.height() - header_h) / len(rows)
+        for idx, (lbl, val) in enumerate(rows):
+            ry = box_rect.top() + header_h + idx * row_h
+            row_rect = QRectF(box_rect.left(), ry, box_rect.width(), row_h)
+
+            if idx > 0:
+                painter.setPen(QPen(QColor("#cbd6e2"), 0.8))
+                painter.drawLine(QPointF(box_rect.left() + 4, ry), QPointF(box_rect.right() - 4, ry))
+
+            # Label Kiri
+            painter.setPen(QColor("#436485"))
+            painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+            painter.drawText(
+                QRectF(row_rect.left() + 6, ry, row_rect.width() * 0.52, row_h),
+                Qt.AlignVCenter | Qt.AlignLeft, lbl
+            )
+
+            # Nilai Kanan
+            painter.setPen(QColor("#133354"))
+            painter.setFont(QFont("Consolas", 9.5, QFont.Bold))
+            painter.drawText(
+                QRectF(row_rect.left(), ry, row_rect.width() - 6, row_h),
+                Qt.AlignVCenter | Qt.AlignRight, val
+            )
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -216,6 +321,7 @@ class TrawlNmeaClientWidget(QWidget):
         cx = w * 0.5
         sway = math.sin(self.phase * 0.8) * 2.5
 
+        # Perhitungan Geometri Dinamis
         spread_ratio = max(0.35, min(1.55, self.door_spread / self.nominal_spread))
         warp_diff = self.stbd_sweep - self.port_sweep
         px_per_meter = 5.5
@@ -226,16 +332,17 @@ class TrawlNmeaClientWidget(QWidget):
         sweep_len_offset = max(-20.0, min(35.0, (avg_sweep - self.nominal_sweep) * 1.4))
         skew_x = max(-32.0, min(32.0, warp_diff * 2.2))
 
-        base_door_y = 65.0
-        max_door_half = w * 0.44
-        door_half_span = min(max_door_half, 145.0 * spread_ratio)
+        # Turunkan sedikit posisi pintu agar memberi ruang bagi Telemetry Box Port & Stbd di atas
+        base_door_y = 135.0
+        max_door_half = w * 0.42
+        door_half_span = min(max_door_half, 165.0 * spread_ratio)
 
         port_door = QPointF(cx - door_half_span, base_door_y + port_y_offset)
         stbd_door = QPointF(cx + door_half_span, base_door_y + stbd_y_offset)
 
-        base_wing_y = 248.0 + sweep_len_offset * 0.6
+        base_wing_y = 310.0 + sweep_len_offset * 0.6
         wing_spread_factor = 1.0 + (spread_ratio - 1.0) * 0.65
-        wing_half_w = min(door_half_span * 0.85, 82.0 * wing_spread_factor)
+        wing_half_w = min(door_half_span * 0.85, 88.0 * wing_spread_factor)
 
         port_wing = QPointF(
             cx - wing_half_w + skew_x * 0.6 + sway * 0.7,
@@ -258,19 +365,19 @@ class TrawlNmeaClientWidget(QWidget):
         stretch_y = 1.0 - (spread_ratio - 1.0) * 0.08
         wing_center_y = (port_wing.y() + stbd_wing.y()) * 0.5
 
-        green_end_y = wing_center_y + 125.0 * stretch_y
+        green_end_y = wing_center_y + 115.0 * stretch_y
         green_half_w = wing_half_w * 0.70
 
-        blue_end_y = green_end_y + 155.0 * stretch_y
+        blue_end_y = green_end_y + 145.0 * stretch_y
         blue_half_w = wing_half_w * 0.30
 
-        cod_end_y = min(h - 28.0, blue_end_y + 115.0 * stretch_y)
+        cod_end_y = min(h - 28.0, blue_end_y + 105.0 * stretch_y)
         cod_tip_half_w = max(8.0, wing_half_w * 0.14)
 
         mid_cx = cx + skew_x * 0.85 + sway * 0.85
         cod_cx = cx + skew_x * 1.15 + sway * 1.1
 
-        # Kabel Sweeps & Trawl Doors
+        # 1. Kabel Sweeps & Trawl Doors
         painter.setPen(QPen(QColor("#3b73a8"), 2.0))
         painter.drawLine(port_door, stbd_door)
 
@@ -280,10 +387,13 @@ class TrawlNmeaClientWidget(QWidget):
         painter.drawLine(stbd_door, stbd_mid)
         painter.drawLine(stbd_mid, stbd_wing)
 
+        # Titik Lingkaran Port Door (Merah maritim) & Starboard Door (Hijau maritim)
         painter.setPen(QPen(QColor("#1e4976"), 1.5))
-        painter.setBrush(QBrush(QColor("#2c689c")))
-        painter.drawEllipse(port_door, 5.5, 5.5)
-        painter.drawEllipse(stbd_door, 5.5, 5.5)
+        painter.setBrush(QBrush(QColor("#c93838")))
+        painter.drawEllipse(port_door, 6.0, 6.0)
+
+        painter.setBrush(QBrush(QColor("#1e8c45")))
+        painter.drawEllipse(stbd_door, 6.0, 6.0)
 
         is_imbalanced = abs(warp_diff) > 1.5
         for pt_top, pt_bot, val_txt in [
@@ -300,7 +410,7 @@ class TrawlNmeaClientWidget(QWidget):
             painter.setFont(QFont("Segoe UI", 10, QFont.Bold if is_imbalanced else QFont.Normal))
             painter.drawText(lbl_box, Qt.AlignCenter, val_txt)
 
-        # Badan Jaring
+        # 2. Badan Jaring (Cod-end Merah, Belly Biru, Mulut Hijau)
         red_path = QPainterPath()
         red_path.moveTo(cod_cx - blue_half_w, blue_end_y)
         red_path.quadTo(cod_cx, blue_end_y + 7, cod_cx + blue_half_w, blue_end_y)
@@ -370,7 +480,7 @@ class TrawlNmeaClientWidget(QWidget):
         painter.setBrush(QBrush(grad_green))
         painter.drawPath(green_path)
 
-        # Headrope & Footrope
+        # 3. Headrope & Footrope
         hr_path = QPainterPath()
         hr_ctrl = QPointF(wing_mid_x, wing_mid_y + 46 * stretch_y)
         hr_path.moveTo(port_wing)
@@ -399,36 +509,69 @@ class TrawlNmeaClientWidget(QWidget):
             pt = fr_path.pointAtPercent(i / 14.0)
             painter.drawRect(QRectF(pt.x() - 2.2, pt.y() - 2.2, 4.4, 4.4))
 
-        # Kotak Telemetri
-        s_box = QRectF(cx - 125, 16, 250, 58)
+        # 4. Kotak Telemetri Atas: Door Spread (S) & Heading Badge
+        s_box = QRectF(cx - 105, 14, 210, 50)
         self._draw_badge_box(
             painter, "S", s_box, f"{self.door_spread:.1f}", "m",
             prefix_zero="0" if self.door_spread < 100 else "", badge_on_right=True
         )
 
+        # Badge Vessel Heading (HDG) kecil di bawah kotak S
+        hdg_pill = QRectF(cx - 52, 68, 104, 20)
+        painter.setPen(QPen(QColor("#5b88b5"), 1.0))
+        painter.setBrush(QBrush(QColor("#eef1f4")))
+        painter.drawRoundedRect(hdg_pill, 3, 3)
+        painter.setPen(QColor("#1c446e"))
+        painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+        painter.drawText(hdg_pill, Qt.AlignCenter, f"HDG {self.vessel_heading:05.1f}° T")
+
+        # Panah putih + Lingkaran C merah
         arrow = QPainterPath()
-        arrow.moveTo(cx, 78)
-        arrow.lineTo(cx + 11, 90)
-        arrow.lineTo(cx + 4, 90)
+        arrow.moveTo(cx, 92)
+        arrow.lineTo(cx + 10, 102)
         arrow.lineTo(cx + 4, 102)
+        arrow.lineTo(cx + 4, 113)
+        arrow.lineTo(cx - 4, 113)
         arrow.lineTo(cx - 4, 102)
-        arrow.lineTo(cx - 4, 90)
-        arrow.lineTo(cx - 11, 90)
+        arrow.lineTo(cx - 10, 102)
         arrow.closeSubpath()
         painter.setPen(QPen(QColor("#4a79a8"), 1.2))
         painter.setBrush(QBrush(QColor("#ffffff")))
         painter.drawPath(arrow)
 
-        c_circle = QRectF(cx - 15, 105, 30, 30)
+        c_circle = QRectF(cx - 14, 116, 28, 28)
         painter.setPen(QPen(QColor("#4a79a8"), 1.2))
         painter.setBrush(QBrush(QColor("#eef1f4")))
         painter.drawEllipse(c_circle)
         painter.setPen(QColor("#d92626"))
-        painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
         painter.drawText(c_circle, Qt.AlignCenter, "C")
 
+        # 5. TELEMETRY BOX BARU: PORT DOOR (Kiri Atas) & STARBOARD DOOR (Kanan Atas)
+        box_w = 166.0
+        box_h = 104.0
+        port_box = QRectF(12, 14, box_w, box_h)
+        stbd_box = QRectF(w - box_w - 12, 14, box_w, box_h)
+
+        self._draw_door_telemetry_box(
+            painter, port_box,
+            title="PORT DOOR", badge_code="DP", accent_color="#b83737",
+            brg=self.port_brg, rel_brg=self.port_rel_brg,
+            slant_rng=self.port_slant_rng, horiz_rng=self.port_horiz_rng,
+            door_pt=port_door
+        )
+
+        self._draw_door_telemetry_box(
+            painter, stbd_box,
+            title="STBD DOOR", badge_code="DS", accent_color="#1f7a3f",
+            brg=self.stbd_brg, rel_brg=self.stbd_rel_brg,
+            slant_rng=self.stbd_slant_rng, horiz_rng=self.stbd_horiz_rng,
+            door_pt=stbd_door
+        )
+
+        # 6. Kotak Telemetri Tengah Mulut Jaring (F1, H, G)
         hud_cx = cx + skew_x * 0.45
-        hud_top = wing_mid_y - 42
+        hud_top = wing_mid_y - 38
 
         f1_box = QRectF(hud_cx - 68, hud_top, 136, 32)
         self._draw_badge_box(
@@ -489,7 +632,7 @@ class TrawlNmeaClientWidget(QWidget):
             Qt.AlignCenter, "m"
         )
 
-        # Status Bar Koneksi NMEA 0183
+        # Status Bar NMEA 0183
         status_rect = QRectF(0, h - 22, w, 22)
         painter.fillRect(status_rect, QColor("#d9dde2"))
         dot_color = QColor("#149e49") if self.is_connected else QColor("#d97724")
@@ -513,6 +656,6 @@ if __name__ == "__main__":
     client_view = TrawlNmeaClientWidget(host="127.0.0.1", port=5050)
     layout.addWidget(client_view)
 
-    win.resize(500, 710)
+    win.resize(640, 760)
     win.show()
     sys.exit(app.exec())
