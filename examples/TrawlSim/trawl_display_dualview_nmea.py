@@ -51,25 +51,29 @@ class TrawlFrontViewWidget(QWidget):
     def _draw_depth_readout(self, painter: QPainter, center_x: float, baseline_y: float,
                             depth_val: float, label_text: str, sub_num: str = "0",
                             trend: int = 0):
-        """Menggambar readout kedalaman ala Simrad TV80 (Angka besar + garis pemisah + label bawah)."""
+        """Menggambar readout kedalaman dengan posisi stabil (anti-jitter)."""
         int_str = f"{int(round(depth_val))}"
 
-        # Font angka utama & unit 'm'
         f_val = QFont("Segoe UI", 24, QFont.Normal)
         f_unit = QFont("Segoe UI", 14, QFont.Normal)
         f_lbl = QFont("Segoe UI", 8.5, QFont.Normal)
 
+        # Gunakan lebar acuan tetap ("888") agar posisi horizontal tidak bergeser saat angka berubah
         painter.setFont(f_val)
-        val_w = painter.fontMetrics().horizontalAdvance(int_str)
+        fixed_val_w = painter.fontMetrics().horizontalAdvance("888")
+        actual_val_w = painter.fontMetrics().horizontalAdvance(int_str)
+
         painter.setFont(f_unit)
         unit_w = painter.fontMetrics().horizontalAdvance("m")
 
-        total_num_w = val_w + 3 + unit_w
-        start_x = center_x - total_num_w * 0.5
+        total_fixed_w = fixed_val_w + 3 + unit_w
+        anchor_left = center_x - total_fixed_w * 0.5
+        # Rata kanan angka di dalam slot tetap agar digit satuan sejajar
+        num_x = anchor_left + (fixed_val_w - actual_val_w)
 
-        # Segitiga indikator tren di sisi kiri angka
+        # Segitiga indikator tren (posisi terkunci pada anchor_left)
         if trend != 0:
-            tri_x = start_x - 16
+            tri_x = anchor_left - 14
             tri_y = baseline_y - 9
             tri = QPainterPath()
             if trend > 0:
@@ -85,27 +89,27 @@ class TrawlFrontViewWidget(QWidget):
             painter.setBrush(QBrush(QColor("#5b9bd5")))
             painter.drawPath(tri)
 
-        # Angka Kedalaman (Biru Muda TV80)
+        # Angka Kedalaman
         painter.setPen(QColor("#5694cf"))
         painter.setFont(f_val)
-        painter.drawText(QPointF(start_x, baseline_y), int_str)
+        painter.drawText(QPointF(num_x, baseline_y), int_str)
 
-        # Satuan 'm'
+        # Satuan 'm' (posisi terkunci)
         painter.setFont(f_unit)
-        painter.drawText(QPointF(start_x + val_w + 3, baseline_y), "m")
+        painter.drawText(QPointF(anchor_left + fixed_val_w + 3, baseline_y), "m")
 
-        # Lingkaran indikator sensor kecil di kanan atas
+        # Lingkaran indikator sensor (posisi terkunci)
         painter.setPen(QPen(QColor("#3d5a78"), 1.0))
         painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(QPointF(start_x + total_num_w + 10, baseline_y - 18), 3.2, 3.2)
+        painter.drawEllipse(QPointF(anchor_left + total_fixed_w + 10, baseline_y - 18), 3.2, 3.2)
 
         # Garis horizontal tipis di bawah angka
-        line_w = max(92.0, total_num_w + 34.0)
+        line_w = max(96.0, total_fixed_w + 34.0)
         line_left = center_x - line_w * 0.5
         painter.setPen(QPen(QColor("#2c4663"), 1.1))
         painter.drawLine(QPointF(line_left, baseline_y + 4), QPointF(line_left + line_w, baseline_y + 4))
 
-        # Nomor channel kecil di kiri bawah garis + label teks
+        # Nomor channel & label teks
         painter.setPen(QColor("#6d8eb0"))
         painter.setFont(f_lbl)
         painter.drawText(QPointF(line_left + 2, baseline_y + 16), sub_num)
@@ -192,7 +196,7 @@ class TrawlFrontViewWidget(QWidget):
         painter.drawText(QPointF(w - pw_lbl - 16, 46), port_lbl)
 
         # 2. Kalkulasi Geometri Front View Dinamis
-        sway_y = math.sin(self.phase * 0.8) * 2.0
+        sway_y = math.sin(self.phase * 0.8) * 0.8
         spread_ratio = max(0.45, min(1.45, self.door_spread / self.nominal_spread))
         open_ratio = max(0.45, min(1.45, self.vertical_opening / self.nominal_opening))
 
@@ -200,7 +204,8 @@ class TrawlFrontViewWidget(QWidget):
         depth_diff = self.depth_port_wing - self.depth_stbd_wing  # Positif jika Port lebih dalam (turun)
         wing_tilt_px = max(-24.0, min(24.0, depth_diff * 3.5))
 
-        cy = h * 0.56 + sway_y
+        cy_base = h * 0.56        # Titik referensi tetap untuk HUD/Telemetry
+        cy = cy_base + sway_y     # Titik pusat jaring yang ikut berayun halus
         net_half_w = min(w * 0.27, 130.0 * spread_ratio)
         net_half_h = min(h * 0.22, 108.0 * open_ratio)
 
@@ -330,12 +335,15 @@ class TrawlFrontViewWidget(QWidget):
             painter.setBrush(QBrush(QColor("#0f172a")))
             painter.drawRect(QRectF(pt.x() - 3.0, pt.y() - 2.2, 6.0, 4.4))
 
-        # 8. Empat Readout Kedalaman (Depths) sesuai layout gambar referensi
+        # 8. Empat Readout Kedalaman (Terkunci terhadap cy_base agar tidak ikut bergoyang)
+        static_top_y = cy_base - net_half_h
+        static_hr_y = static_top_y - 16.0 * open_ratio
+
         # A. Depth (Headrope) - Tengah Atas
         self._draw_depth_readout(
             painter,
             center_x=cx,
-            baseline_y=hr_arch_y - 46.0,
+            baseline_y=static_hr_y - 46.0,
             depth_val=self.depth_headrope,
             label_text="depth (headrope)",
             sub_num="2",
@@ -346,7 +354,7 @@ class TrawlFrontViewWidget(QWidget):
         self._draw_depth_readout(
             painter,
             center_x=stbd_top.x() - 34.0,
-            baseline_y=stbd_top.y() - 22.0,
+            baseline_y=static_top_y - 22.0,
             depth_val=self.depth_stbd_wing,
             label_text="depth (stbd wing)",
             sub_num="0",
@@ -357,7 +365,7 @@ class TrawlFrontViewWidget(QWidget):
         self._draw_depth_readout(
             painter,
             center_x=port_top.x() + 42.0,
-            baseline_y=port_top.y() - 18.0,
+            baseline_y=static_top_y - 18.0,
             depth_val=self.depth_port_wing,
             label_text="depth (port wing)",
             sub_num="10",
@@ -368,7 +376,7 @@ class TrawlFrontViewWidget(QWidget):
         self._draw_depth_readout(
             painter,
             center_x=port_door_center.x() + 56.0,
-            baseline_y=port_door_center.y() + 26.0,
+            baseline_y=cy_base + 26.0,
             depth_val=self.depth_door,
             label_text="TrawlEye Depth (Door)",
             sub_num="0",
